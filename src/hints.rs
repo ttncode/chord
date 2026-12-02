@@ -56,7 +56,8 @@ pub enum Kind {
 /// the open item is cut down to its own row above them. A generic box holding other clickable
 /// things gives way to them (Vimium's rule for web pages). Near-duplicates and mostly overlapping
 /// ones get one. Scroll bars and their parts get none. Cells hold no parts: a checkbox or a button in
-/// a row keeps its label, and the row's label moves onto its first plain cell (see `Kind::Cell`).
+/// a row keeps its label, and the row's label moves onto its first plain cell (see `Kind::Cell`), or
+/// stays on the row when it has none.
 pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     let same = |a: Rect, b: Rect| {
         (a.0 - b.0).abs() <= SAME && (a.1 - b.1).abs() <= SAME && (a.2 - b.2).abs() <= SAME && (a.3 - b.3).abs() <= SAME
@@ -73,9 +74,9 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     for &(mut r, kind) in &elements {
         let row = kind == Kind::Cell && cells_in(r).next().is_some();
         if row {
-            match cells_in(r).filter(|&c| !holds_control(c)).min_by_key(|c| (c.1, c.0)) {
-                Some(first_plain) => r = first_plain,
-                None => continue,
+            // No plain cell (Roundcube's one cell holds the subject link): the row keeps its own box.
+            if let Some(first_plain) = cells_in(r).filter(|&c| !holds_control(c)).min_by_key(|c| (c.1, c.0)) {
+                r = first_plain;
             }
         } else if kind == Kind::Cell && elements.iter().any(|&(row, k)| k == Kind::Cell && contains(row, r)) {
             continue;
@@ -84,7 +85,8 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
             && elements.iter().any(|&(outer, k)| {
                 !matches!(k, Kind::Generic | Kind::Cell) && !(k == Kind::Item && kind == Kind::Item) && contains(outer, r)
             });
-        let box_around_others = !row && matches!(kind, Kind::Generic | Kind::Cell) && holds_any(r);
+        // A row holding links and icons (Roundcube's mail row) keeps its label: clicking it selects the row.
+        let box_around_others = kind == Kind::Generic && holds_any(r);
         if kind == Kind::Item {
             let nested_top = elements.iter().filter(|&&(inner, k)| k == Kind::Item && contains(r, inner) && inner.1 > r.1).map(|(inner, _)| inner.1).min();
             if let Some(top) = nested_top {
@@ -337,6 +339,14 @@ mod tests {
         assert_eq!(targets(vec![cell((277, 790, 1844, 838)), cell(name), generic(icon), cell((1340, 790, 1555, 838))]), vec![name, icon]);
         // A lone cell (a column header) keeps its own label.
         assert_eq!(targets(vec![cell(size)]), vec![size]);
+        // Roundcube: a mail row holds a status icon and the subject link, sometimes inside one cell;
+        // the row keeps its own label, and so do they.
+        let (mail, status, subject) = ((413, 181, 901, 236), (422, 206, 442, 235), (441, 211, 719, 229));
+        let link = |r: Rect| (r, Kind::Link);
+        assert_eq!(targets(vec![cell(mail), generic(status), link(subject)]), vec![mail, status, subject]);
+        let (mail, only_cell) = ((413, 289, 901, 344), (413, 289, 866, 344));
+        let (status, subject) = ((422, 314, 442, 343), (441, 319, 677, 337));
+        assert_eq!(targets(vec![cell(mail), cell(only_cell), generic(status), link(subject)]), vec![mail, status, subject]);
     }
 
     #[test]
