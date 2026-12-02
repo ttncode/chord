@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.7] - 2026-12-02
+
+### Fixed
+
+- Mail rows in Roundcube get a label at their top-left. A table row that held a link or an icon gave way to them and got none, so the only label on a row was its status icon's, which toggles read/unread instead of opening the mail.
+
 ## [0.7.6] - 2026-11-27
 
 ### Fixed
