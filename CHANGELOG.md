@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.8] - 2026-12-09
+
+### Fixed
+
+- `/ms` labels the thread list, the thread panel and the channel sidebar in Mattermost's Threads view. Mattermost marks these panes only with ARIA roles (application, tabpanel), with no scroll pattern or landmark, so the scan found nothing to label there. `--debug-hints` now lists large elements and their ARIA roles in the scroll scan.
+
 ## [0.7.7] - 2026-12-02
 
 ### Fixed
