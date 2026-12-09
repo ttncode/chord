@@ -10,7 +10,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
     UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalViewSizePropertyId, UIA_ScrollHorizontalViewSizePropertyId,
-    UIA_LandmarkTypePropertyId, UIA_CustomLandmarkTypeId, UIA_MainLandmarkTypeId, UIA_NavigationLandmarkTypeId, UIA_PROPERTY_ID, UIA_CONTROLTYPE_ID,
+    UIA_LandmarkTypePropertyId, UIA_AriaRolePropertyId, UIA_CustomLandmarkTypeId, UIA_MainLandmarkTypeId, UIA_NavigationLandmarkTypeId, UIA_PROPERTY_ID, UIA_CONTROLTYPE_ID,
     UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId,
     UIA_TabItemControlTypeId, UIA_ListItemControlTypeId, UIA_TreeItemControlTypeId, UIA_DataItemControlTypeId,
     UIA_CheckBoxControlTypeId, UIA_RadioButtonControlTypeId, UIA_ComboBoxControlTypeId, UIA_EditControlTypeId,
@@ -265,7 +265,8 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
 /// out of the tree; the wheel at their centre scrolls it anyway). Apps that scroll on their own
 /// (Electron editors, chat lists) report none. Each comes with the smaller of its visible percentages
 /// (vertical, horizontal): 100 = nothing to scroll; navigation landmarks count as 0, main and custom ones
-/// (Mattermost's thread panel, an ARIA complementary) as `hints::MAIN`.
+/// (Mattermost's thread panel, an ARIA complementary) and Mattermost's ARIA application and tabpanel
+/// panes as `hints::MAIN`.
 pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -279,6 +280,7 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
         cache.AddProperty(UIA_ScrollVerticalViewSizePropertyId)?;
         cache.AddProperty(UIA_ScrollHorizontalViewSizePropertyId)?;
         cache.AddProperty(UIA_LandmarkTypePropertyId)?;
+        cache.AddProperty(UIA_AriaRolePropertyId)?;
         cache.SetAutomationElementMode(AutomationElementMode_None)?;
         // The default Control view leaves out Chromium's unnamed scroll <div>s (ChatGPT's chat, claude.ai's sidebar).
         cache.SetTreeFilter(&uia.RawViewCondition()?)?;
@@ -293,9 +295,13 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
             &uia.CreateOrCondition(&landmark(UIA_NavigationLandmarkTypeId.0)?, &landmark(UIA_MainLandmarkTypeId.0)?)?,
             &landmark(UIA_CustomLandmarkTypeId.0)?,
         )?;
+        // Mattermost marks its panes only with ARIA roles: the sidebar and thread panel as application,
+        // the thread list as tabpanel; none reports a scroll pattern or a landmark.
+        let role = |name: &str| uia.CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from(name));
+        let pane = uia.CreateOrCondition(&role("application")?, &role("tabpanel")?)?;
         let candidate = uia.CreateOrCondition(
             &uia.CreateAndCondition(&is(UIA_IsScrollPatternAvailablePropertyId)?, &scrolls)?,
-            &navigation,
+            &uia.CreateOrCondition(&navigation, &pane)?,
         )?;
         let condition = uia.CreateAndCondition(&candidate, &not_offscreen)?;
         let app = crate::window::pid_of(hwnd);
@@ -307,9 +313,11 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
                 let Ok(rect) = element.CachedBoundingRectangle() else { continue };
                 let view = |id| element.GetCachedPropertyValue(id).ok().and_then(|v| f64::try_from(&v).ok()).unwrap_or(100.0);
                 let landmark = element.GetCachedPropertyValue(UIA_LandmarkTypePropertyId).ok().and_then(|v| i32::try_from(&v).ok());
+                let role = element.GetCachedPropertyValue(UIA_AriaRolePropertyId).map(|v| v.to_string()).unwrap_or_default();
                 let shown = match landmark {
                     Some(id) if id == UIA_NavigationLandmarkTypeId.0 => 0.0,
                     Some(id) if id == UIA_MainLandmarkTypeId.0 || id == UIA_CustomLandmarkTypeId.0 => crate::hints::MAIN,
+                    _ if role == "application" || role == "tabpanel" => crate::hints::MAIN,
                     _ => view(UIA_ScrollVerticalViewSizePropertyId).min(view(UIA_ScrollHorizontalViewSizePropertyId)),
                 };
                 if center(rect).is_some_and(|c| shows(hwnd, app, c)) {
@@ -327,16 +335,22 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
             }
         }
         if DEBUG.load(Ordering::Relaxed) {
-            let mut log = format!("===== scroll areas kept: {result:?}\nEVERY ELEMENT WITH A SCROLL PATTERN OR A LANDMARK:\n");
-            let landmark = uia.CreateNotCondition(&uia.CreatePropertyCondition(UIA_LandmarkTypePropertyId, &VARIANT::from(0i32))?)?;
-            let any = root.FindAll(TreeScope_Subtree, &uia.CreateOrCondition(&is(UIA_IsScrollPatternAvailablePropertyId)?, &landmark)?)?;
+            let mut log = format!("===== scroll areas kept: {result:?}\nEVERY ELEMENT WITH A SCROLL PATTERN, A LANDMARK OR AT LEAST 200x150 (raw view):\n");
+            let raw = uia.CreateCacheRequest()?;
+            raw.SetTreeFilter(&uia.RawViewCondition()?)?;
+            let any = root.FindAllBuildCache(TreeScope_Subtree, &uia.RawViewCondition()?, &raw)?;
             for i in 0..any.Length()? {
                 let Ok(e) = any.GetElement(i) else { continue };
                 let r = e.CurrentBoundingRectangle().unwrap_or_default();
                 let flag = |id| e.GetCurrentPropertyValue(id).map(|v| v.to_string()).unwrap_or_default();
+                let big = r.right - r.left >= 200 && r.bottom - r.top >= 150;
+                if !big && flag(UIA_LandmarkTypePropertyId) == "0" && flag(UIA_IsScrollPatternAvailablePropertyId) != "true" {
+                    continue;
+                }
                 log += &format!(
-                    "type {:5}  landmark {:5}  {:?}  v={} h={} vview={} offscreen={}  {:?}\n",
+                    "type {:5}  role {:14}  landmark {:5}  {:?}  v={} h={} vview={} offscreen={}  {:?}\n",
                     e.CurrentControlType().unwrap_or_default().0,
+                    e.CurrentAriaRole().map(|v| v.to_string()).unwrap_or_default(),
                     flag(UIA_LandmarkTypePropertyId),
                     (r.left, r.top, r.right, r.bottom),
                     flag(UIA_ScrollVerticallyScrollablePropertyId),

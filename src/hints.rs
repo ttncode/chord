@@ -476,6 +476,16 @@ mod tests {
     }
 
     #[test]
+    fn mattermost_threads_view_labels_its_application_and_tabpanel_panes() {
+        // Threads view: banner and team sidebar landmarks, the channel sidebar and thread panel as
+        // role application, the thread list as role tabpanel.
+        let (banner, teams, teams_list) = ((30, 126, 1890, 170), (30, 170, 95, 1030), (30, 170, 95, 474));
+        let (sidebar, thread_list, thread_panel) = ((96, 297, 360, 1025), (360, 227, 855, 1025), (860, 227, 1845, 903));
+        let got = areas(vec![(banner, MAIN), (teams, 0.0), (teams_list, MAIN), (sidebar, MAIN), (thread_list, MAIN), (thread_panel, MAIN)]);
+        assert_eq!(got, vec![thread_list, thread_panel, sidebar]);
+    }
+
+    #[test]
     fn small_areas_and_areas_with_almost_nothing_hidden_get_no_label() {
         let prompt_box = (700, 900, 1500, 960);
         let table = (700, 800, 1500, 1000);
