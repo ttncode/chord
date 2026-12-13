@@ -34,7 +34,7 @@ Inside chord mode:
 
 | Key | Does |
 |---|---|
-| `Backspace` / `Shift+Backspace` | Delete the last letter / all letters |
+| `Backspace` / `Shift+Backspace` | Delete the last letter / all letters. `\` does the same, for keyboards that can't send `Backspace` while Caps Lock and Space are held |
 | `Esc` | Clear the letters |
 | `Caps Lock` | Run the typed chord and stay in chord mode; with nothing typed, run the last chord again (`/mj⇪⇪` scrolls down three times) |
 | `Shift` + letter | Run the typed letters plus this letter, keep the typed letters (`t` then `Shift`+`t`,`s`,`p` runs `tt`, `ts`, `tp`) |

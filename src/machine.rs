@@ -18,6 +18,7 @@ pub const VK_RCONTROL: u16 = 0xA3;
 pub const VK_LMENU: u16 = 0xA4;
 pub const VK_RMENU: u16 = 0xA5;
 pub const VK_OEM_2: u16 = 0xBF;
+pub const VK_OEM_5: u16 = 0xDC;
 
 const CHORD_CAP: usize = 32;
 
@@ -263,7 +264,8 @@ impl Machine {
             return self.block(i, None);
         }
         match vk {
-            VK_BACK => {
+            // Some keyboards can't send Backspace while Caps Lock and Space are held, but do send `\`.
+            VK_BACK | VK_OEM_5 => {
                 self.buffer.len = if self.shift_held() { 0 } else { self.buffer.len.saturating_sub(1) };
                 self.block(i, Some(Effect::Erase(self.buffer)))
             }
@@ -724,6 +726,17 @@ mod tests {
         press(&mut m, G);
         press(&mut m, D);
         assert_eq!(press(&mut m, VK_BACK), block_with(Effect::Erase(chord("g"))));
+    }
+
+    #[test]
+    fn backslash_deletes_like_backspace() {
+        let mut m = in_chord_mode();
+        press(&mut m, G);
+        press(&mut m, D);
+        assert_eq!(press(&mut m, VK_OEM_5), block_with(Effect::Erase(chord("g"))));
+        assert_eq!(release(&mut m, VK_OEM_5), block());
+        press(&mut m, 0xA0);
+        assert_eq!(press(&mut m, VK_OEM_5), block_with(Effect::Erase(chord(""))));
     }
 
     #[test]
