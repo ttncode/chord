@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.9] - 2026-12-13
+
+### Added
+
+- `\` deletes the last typed letter in chord mode (`Shift+\` all letters), like `Backspace`. Some keyboards can't send `Backspace` while Caps Lock and Space are held, so a typo could only be deleted after letting go of Caps Lock.
+
 ## [0.7.8] - 2026-12-09
 
 ### Fixed
