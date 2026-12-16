@@ -48,10 +48,11 @@ use crate::panel;
 use crate::layout::Layout;
 use crate::window;
 use crate::keys::{Key, parse_shortcut};
-use crate::machine::{Effect, Machine, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_SPACE, repeat_candidate, step, glide_direction, glide_speed};
+use crate::machine::{Effect, Machine, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, repeat_candidate, step, glide_direction, glide_speed};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CAPS: [Key; 1] = [Key { vk: VK_CAPITAL, extended: false }];
+const ESC: [Key; 1] = [Key { vk: VK_ESCAPE, extended: false }];
 
 /// Marks our own SendInput events so the hook skips exactly those (and not other tools' injected input).
 const TAG: usize = 0x4348_4F52;
@@ -573,15 +574,36 @@ pub fn run(chords_dir: PathBuf) {
                     window::mouse(Mouse::Drag);
                 }
             }
+            Effect::CancelDrag => cancel_drag(),
             Effect::ToggleCaps => send_combo(&CAPS),
             Effect::ResyncCapsLight => resync_caps_light(),
             Effect::Quit => {
+                cancel_drag();
                 window::put_down();
                 say!("\nemergency exit");
                 panel::remove_tray();
                 std::process::exit(0);
             }
         }
+    }
+}
+
+/// Ends a `drag` without dropping what it carries: Esc for the app, then the button up.
+fn cancel_drag() {
+    if !window::carrying() {
+        return;
+    }
+    // Quitting (Ctrl+Space+Esc) holds Ctrl, and Ctrl+Esc would open the Start menu.
+    for vk in [VK_LCONTROL, VK_RCONTROL] {
+        if unsafe { GetAsyncKeyState(i32::from(vk)) } < 0 {
+            unsafe { SendInput(&[key_input(vk, 0, KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
+        }
+    }
+    send_combo(&ESC);
+    // The app must see Esc before the button comes up, or it takes that as a drop.
+    std::thread::sleep(Duration::from_millis(100));
+    if window::carrying() {
+        window::mouse(Mouse::Drag);
     }
 }
 
@@ -842,6 +864,7 @@ fn key_input(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 /// ends even while the message waits for OK, then quit.
 fn stop_for_loop() -> ! {
     STOPPED.store(true, Ordering::SeqCst);
+    cancel_drag();
     window::put_down();
     let (exe, _) = foreground();
     say!("\nstopped: feedback loop with {exe}");

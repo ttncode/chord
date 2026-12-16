@@ -115,9 +115,13 @@ pub fn dragging() -> bool {
 
 static CARRYING: AtomicBool = AtomicBool::new(false);
 
-/// A `drag` pressed the left button and it is still down (a physical release ends it too).
+/// A `drag` pressed the left button and it is still down. A release by anything else (the real mouse,
+/// a click chord) ends the drag for good, or the next physical press would count as one.
 pub fn carrying() -> bool {
-    CARRYING.load(Ordering::Relaxed) && dragging()
+    if !dragging() {
+        CARRYING.store(false, Ordering::Relaxed);
+    }
+    CARRYING.load(Ordering::Relaxed)
 }
 
 /// Presses the left button at (`x`, `y`), or slides there and lets go when it is already down.
@@ -167,8 +171,9 @@ pub fn mouse(action: Mouse) {
         Mouse::Forward => send_mouse(&[MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP], XBUTTON2),
         Mouse::Drag => {
             let down = !dragging();
-            CARRYING.store(down, Ordering::Relaxed);
             send_mouse(&[if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP }], 0);
+            // After the press: the hook thread's `carrying` forgets a drag whose button is still up.
+            CARRYING.store(down, Ordering::Relaxed);
         }
         Mouse::Point | Mouse::Hover => {}
     }

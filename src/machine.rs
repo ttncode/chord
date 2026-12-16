@@ -80,6 +80,8 @@ pub enum Effect {
     Glide(u8),
     /// Enter while a drag carries something: let go of the mouse button where the pointer is.
     Drop,
+    /// Esc while a drag carries something: put it back.
+    CancelDrag,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +252,15 @@ impl Machine {
 
         if vk == VK_RETURN && self.carrying && !self.chord_mode && !self.ctrl_alt_win_held() {
             return self.block(i, Some(Effect::Drop));
+        }
+        if vk == VK_ESCAPE && !self.chord_mode && !self.ctrl_alt_win_held() {
+            // A held Esc repeats after the drag is over: the app must not get those.
+            if self.blocked[i] {
+                return self.block(i, None);
+            }
+            if self.carrying {
+                return self.block(i, Some(Effect::CancelDrag));
+            }
         }
         if self.ctrl_alt_win_held() || !(self.chord_mode || self.carrying && arrow_bit(vk).is_some()) {
             return PASS;
@@ -615,6 +626,17 @@ mod tests {
         m.carrying = false;
         assert_eq!(press(&mut m, VK_RETURN), pass());
         assert_eq!(press(&mut m, VK_RIGHT), pass());
+    }
+
+    #[test]
+    fn esc_cancels_a_drag_and_is_a_normal_key_otherwise() {
+        let mut m = Machine::new();
+        m.carrying = true;
+        assert_eq!(press(&mut m, VK_ESCAPE), block_with(Effect::CancelDrag));
+        m.carrying = false;
+        assert_eq!(press(&mut m, VK_ESCAPE), block());
+        assert_eq!(release(&mut m, VK_ESCAPE), block());
+        assert_eq!(press(&mut m, VK_ESCAPE), pass());
     }
 
     #[test]
