@@ -57,7 +57,8 @@ pub enum Kind {
 /// things gives way to them (Vimium's rule for web pages). Near-duplicates and mostly overlapping
 /// ones get one. Scroll bars and their parts get none. Cells hold no parts: a checkbox or a button in
 /// a row keeps its label, and the row's label moves onto its first plain cell (see `Kind::Cell`), or
-/// stays on the row when it has none.
+/// stays on the row when it has none. `elements` come in tree order, which tells a layer drawn over the
+/// page from the parts of what it covers.
 pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     let same = |a: Rect, b: Rect| {
         (a.0 - b.0).abs() <= SAME && (a.1 - b.1).abs() <= SAME && (a.2 - b.2).abs() <= SAME && (a.3 - b.3).abs() <= SAME
@@ -67,11 +68,18 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     let elements: Vec<(Rect, Kind)> = elements.into_iter().filter(|(r, _)| r.2 - r.0 >= MIN_SIDE && r.3 - r.1 >= MIN_SIDE).collect();
     let in_scroll_bar = |r: Rect| elements.iter().any(|&(bar, k)| k == Kind::ScrollBar && (same(bar, r) || contains(bar, r)));
     let elements: Vec<(Rect, Kind)> = elements.iter().copied().filter(|&(r, _)| !in_scroll_bar(r)).collect();
-    let mut kept: Vec<(Rect, Kind)> = Vec::new();
-    let holds_any = |r: Rect| elements.iter().any(|&(inner, _)| contains(r, inner));
+    // In tree order an element's parts follow it directly. One elsewhere on the screen in between means
+    // the two only share a spot: Zalo's image viewer over its chat, which no property gives away (it is
+    // no dialog, and Chromium's hit test can answer with what lies underneath).
+    let apart = |i: usize, j: usize| {
+        let touches = |a: Rect, b: Rect| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
+        let (a, b) = (elements[i].0, elements[j].0);
+        elements[i.min(j) + 1..i.max(j)].iter().any(|&(between, _)| !touches(between, a) && !touches(between, b))
+    };
+    let mut kept: Vec<(Rect, Kind, usize)> = Vec::new();
     let holds_control = |r: Rect| elements.iter().any(|&(inner, k)| k != Kind::Generic && contains(r, inner));
     let cells_in = |r: Rect| elements.iter().filter(move |&&(c, k)| k == Kind::Cell && contains(r, c)).map(|&(c, _)| c);
-    for &(mut r, kind) in &elements {
+    for (i, &(mut r, kind)) in elements.iter().enumerate() {
         let row = kind == Kind::Cell && cells_in(r).next().is_some();
         if row {
             // No plain cell (Roundcube's one cell holds the subject link): the row keeps its own box.
@@ -82,11 +90,11 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
             continue;
         }
         let part_of_a_control = kind != Kind::Button
-            && elements.iter().any(|&(outer, k)| {
-                !matches!(k, Kind::Generic | Kind::Cell) && !(k == Kind::Item && kind == Kind::Item) && contains(outer, r)
+            && elements.iter().enumerate().any(|(j, &(outer, k))| {
+                !matches!(k, Kind::Generic | Kind::Cell) && !(k == Kind::Item && kind == Kind::Item) && contains(outer, r) && !apart(i, j)
             });
         // A row holding links and icons (Roundcube's mail row) keeps its label: clicking it selects the row.
-        let box_around_others = kind == Kind::Generic && holds_any(r);
+        let box_around_others = kind == Kind::Generic && elements.iter().enumerate().any(|(j, &(inner, _))| contains(r, inner) && !apart(i, j));
         if kind == Kind::Item {
             let nested_top = elements.iter().filter(|&&(inner, k)| k == Kind::Item && contains(r, inner) && inner.1 > r.1).map(|(inner, _)| inner.1).min();
             if let Some(top) = nested_top {
@@ -103,15 +111,15 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
             }
         }
         // A button on the edge of an item (Discord's Remove on an attachment card) is not a part of it.
-        let overlaps = |k: Rect, k_kind: Kind| {
+        let overlaps = |k: Rect, k_kind: Kind, j: usize| {
             let on_an_item = kind == Kind::Button && matches!(k_kind, Kind::Item | Kind::Cell);
-            mostly_overlap(k, r) && !contains(k, r) && !contains(r, k) && !on_an_item
+            mostly_overlap(k, r) && !contains(k, r) && !contains(r, k) && !on_an_item && !apart(i, j)
         };
-        if !part_of_a_control && !box_around_others && !kept.iter().any(|&(k, k_kind)| same(k, r) || overlaps(k, k_kind)) {
-            kept.push((r, kind));
+        if !part_of_a_control && !box_around_others && !kept.iter().any(|&(k, k_kind, j)| same(k, r) || overlaps(k, k_kind, j)) {
+            kept.push((r, kind, i));
         }
     }
-    let mut kept: Vec<Rect> = kept.into_iter().map(|(r, _)| r).collect();
+    let mut kept: Vec<Rect> = kept.into_iter().map(|(r, _, _)| r).collect();
     kept.sort_by_key(|r| (r.1, r.0));
     kept.truncate(MAX_LABELS);
     kept
@@ -393,6 +401,22 @@ mod tests {
         // Bold and Italic sit 20 px apart: the labels touch, but they're different buttons.
         let (bold, italic) = ((160, 100, 180, 120), (180, 100, 200, 120));
         assert_eq!(unstack(vec![bold, italic], &[(22, 15), (22, 15)]), vec![bold, italic]);
+    }
+
+    #[test]
+    fn a_layer_over_the_page_keeps_its_labels_whatever_lies_underneath() {
+        // Zalo's image viewer is no dialog, so the chat it covers is scanned too, before it: the message
+        // box spans the viewer's toolbar, and the chat's photos and icons lie under its thumbnails.
+        let (message_box, photo, icon) = ((424, 1003, 1750, 1040), (1792, 592, 1900, 700), (1862, 450, 1890, 478));
+        let (close, download, zoom) = ((1886, 92, 1910, 116), (880, 998, 908, 1026), (1012, 998, 1040, 1026));
+        let (over_icon, over_photo) = ((1816, 408, 1904, 497), (1816, 616, 1904, 704));
+        let got = targets(vec![
+            control(message_box), generic(photo), generic(icon),
+            generic(close), generic(over_icon), generic(over_photo), generic(download), generic(zoom),
+        ]);
+        for shown in [close, over_icon, over_photo, download, zoom] {
+            assert!(got.contains(&shown), "{shown:?} has no label");
+        }
     }
 
     #[test]
