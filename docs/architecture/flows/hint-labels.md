@@ -37,7 +37,7 @@ sequenceDiagram
 | 8c | When a label would cover an earlier one's and the two elements overlap too (parts of one thing), only the first keeps a label; labels are then reassigned and checked again | `src/hints.rs:84`, `src/win.rs:304` |
 | 9 | Prefix-free labels from `sadfjklewcmpgh` | `src/hints.rs:162` |
 | 10 | Labels drawn at each element's top-left on a click-through overlay | `src/panel.rs:586` |
-| 11 | Space up with a full label moves the pointer to the element centre and clicks | `src/win.rs:580`, `src/win.rs:334` |
+| 11 | Space up with a full label moves the pointer to the element centre, clicks, and puts the pointer back (hover, scroll and drag leave it there) | `src/win.rs:580`, `src/win.rs:334` |
 
 ## Failure modes
 

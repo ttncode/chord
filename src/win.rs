@@ -37,7 +37,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
-    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostThreadMessageW, SetTimer, SetWindowsHookExW,
+    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostThreadMessageW, SetCursorPos, SetTimer, SetWindowsHookExW,
     UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER,
 };
 use windows::core::{HSTRING, PWSTR, w};
@@ -338,16 +338,33 @@ impl Hints {
                 if uia::DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
                     say!("  -> {label} at ({x}, {y}): {}", uia::describe_at(x, y));
                 }
-                if self.kind == Mouse::Drag {
-                    window::drag_at(x, y);
-                } else {
-                    window::move_pointer(x, y);
-                    without_shift(|| window::mouse(self.kind));
+                match self.kind {
+                    Mouse::Drag => window::drag_at(x, y),
+                    Mouse::Point | Mouse::Hover => window::move_pointer(x, y),
+                    click => click_and_return(x, y, click),
                 }
             }
             None => say!("  -> no hint '{label}'"),
         }
     }
+}
+
+/// Clicks at (`x`, `y`) and puts the pointer back where it was.
+fn click_and_return(x: i32, y: i32, click: Mouse) {
+    let mut from = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut from) };
+
+    window::move_pointer(x, y);
+    without_shift(|| window::mouse(click));
+
+    // Apps that open a menu at GetCursorPos read it only when they handle the click.
+    // shortcut: fixed wait; a slower app opens its menu at the old spot, raise it if that shows up.
+    std::thread::sleep(Duration::from_millis(100));
+    // Not `move_pointer`: its absolute coordinates round, and the pointer would creep click by click.
+    let _ = unsafe { SetCursorPos(from.x, from.y) };
+
+    // The click may have changed what is under the unmoved pointer.
+    *AIMED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 pub fn run(chords_dir: PathBuf) {
@@ -712,18 +729,19 @@ fn run_action(action: &Action) {
     }
 }
 
+/// (window, pointer) `aim_wheel` last checked: tapping `j` again doesn't scan again.
+static AIMED: std::sync::Mutex<Option<(isize, (i32, i32))>> = std::sync::Mutex::new(None);
+
 /// The wheel scrolls what is under the pointer, not what has focus: a pointer resting on a page header,
 /// a sidebar or another window scrolls nothing. Moves it onto the biggest scroll area of the window in
 /// front, unless it is already on one.
 fn aim_wheel() {
-    // (window, pointer) last checked: tapping `j` again doesn't scan again.
-    static CHECKED: std::sync::Mutex<Option<(isize, (i32, i32))>> = std::sync::Mutex::new(None);
     let mut p = POINT::default();
     let hwnd = unsafe {
         let _ = GetCursorPos(&mut p);
         GetForegroundWindow()
     };
-    let mut checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut checked = AIMED.lock().unwrap_or_else(|e| e.into_inner());
     if *checked == Some((hwnd.0 as isize, (p.x, p.y))) {
         return;
     }
