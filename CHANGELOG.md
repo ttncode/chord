@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.11] - 2026-12-16
+
+### Changed
+
+- Clicking with labels (`;` `'` `[` `]` `/;` `/'`) puts the pointer back where it was. `j` `k` then scroll what is under the pointer, not the pane just clicked; pick a pane with `/ms`. Hover, drag and `/ms` still leave the pointer on the picked element.
+
 ## [0.7.10] - 2026-12-16
 
 ### Added
