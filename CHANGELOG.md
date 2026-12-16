@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.10] - 2026-12-16
+
+### Added
+
+- `Esc` cancels a drag started with `/mg` or `=`: the app puts the file or window back and chord lets go of the mouse button. Before, `Esc` reached the app but the button stayed down until `Enter`.
+
+### Fixed
+
+- Buttons and thumbnails in Zalo's image viewer get their labels. The viewer is not marked as a dialog, so the chat underneath is scanned too, and the viewer's toolbar counted as a part of the hidden message box. The chat underneath still gets labels of its own.
+- Quitting with `Ctrl+Space+Esc` during a `/mg` or `=` drag cancels the drag. Before, the mouse button stayed down until the next real click.
+- A `/mg` or `=` drag ended with the real mouse or a click chord is over for chord too. Before, chord took the arrow keys and `Enter` whenever the real left button was held afterwards.
+
 ## [0.7.9] - 2026-12-13
 
 ### Added
