@@ -18,7 +18,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_DocumentControlTypeId, UIA_HeaderControlTypeId, UIA_ListControlTypeId,
     UIA_MenuBarControlTypeId, UIA_PaneControlTypeId, UIA_ScrollBarControlTypeId, UIA_StatusBarControlTypeId,
     UIA_TabControlTypeId, UIA_TableControlTypeId, UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId,
-    UIA_TreeControlTypeId, UIA_WindowControlTypeId, UIA_TextControlTypeId,
+    UIA_TreeControlTypeId, UIA_WindowControlTypeId, UIA_TextControlTypeId, UIA_ClassNamePropertyId,
 };
 use windows::Win32::Foundation::{BOOL, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -62,6 +62,7 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         let root = uia.ElementFromHandle(hwnd)?;
         // Chromium/Electron build their accessibility tree lazily on the first query; this wakes it.
         let _ = root.FindAll(TreeScope_Children, &uia.CreateTrueCondition()?);
+        let in_view = in_view(&uia, &root)?;
 
         let cache = uia.CreateCacheRequest()?;
         cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
@@ -173,7 +174,7 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         // beside the page, so unless they hold the focus they must not hide it (Smartsheet sign-up).
         let open_dialog = uia.CreateAndCondition(&is(UIA_IsDialogPropertyId, true)?, &is(UIA_IsOffscreenPropertyId, false)?)?;
         let modal_dialog = uia.CreateAndCondition(&open_dialog, &is(UIA_WindowIsModalPropertyId, true)?)?;
-        let found_dialogs = root.FindAll(TreeScope_Descendants, &modal_dialog)?;
+        let found_dialogs = in_view.FindAll(TreeScope_Descendants, &modal_dialog)?;
         let mut dialogs: Vec<IUIAutomationElement> =
             (0..found_dialogs.Length()?).rev().filter_map(|i| found_dialogs.GetElement(i).ok()).collect();
         let focused = focused_dialog(&uia);
@@ -218,7 +219,7 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         }
         let mut result = match result {
             Some(rects) => rects,
-            None => rects_in(&root)?,
+            None => rects_in(&in_view)?,
         };
         // After a minimize, Chromium can lose the page from the outer window's tree while the page's
         // own window still has it: read from there too.
@@ -274,6 +275,7 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
         let child_windows = wake_chromium(hwnd);
         let root = uia.ElementFromHandle(hwnd)?;
         let _ = root.FindAll(TreeScope_Children, &uia.CreateTrueCondition()?);
+        let in_view = in_view(&uia, &root)?;
 
         let cache = uia.CreateCacheRequest()?;
         cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
@@ -326,7 +328,7 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
             }
             Ok(rects)
         };
-        let mut result = rects_in(&root)?;
+        let mut result = rects_in(&in_view)?;
         for (page, class) in &child_windows {
             if result.is_empty() && class == "Chrome_RenderWidgetHostHWND" {
                 if let Ok(page_root) = uia.ElementFromHandle(*page) {
@@ -395,6 +397,20 @@ fn wake_chromium(hwnd: HWND) -> Vec<(HWND, String)> {
         let _ = EnumChildWindows(hwnd, Some(ask), LPARAM(&mut classes as *mut _ as isize));
     }
     classes
+}
+
+/// The part of `window` to search. Chrome can leave a background tab's page in the tree, marked as on
+/// screen, next to the view that holds everything it shows: search only that view. The whole window when
+/// there is no such view (other apps) or it holds no page.
+fn in_view(uia: &IUIAutomation, window: &IUIAutomationElement) -> Result<IUIAutomationElement> {
+    unsafe {
+        let browser_view = uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from("BrowserRootView"))?;
+        let page = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_DocumentControlTypeId.0))?;
+
+        // windows-rs reports "nothing found" (a null element) as an error.
+        let view = window.FindFirst(TreeScope_Children, &browser_view);
+        Ok(view.ok().filter(|v| v.FindFirst(TreeScope_Descendants, &page).is_ok()).unwrap_or_else(|| window.clone()))
+    }
 }
 
 /// Debug: the element under screen point (`x`, `y`), as "type name".

@@ -46,4 +46,5 @@ sequenceDiagram
 | UI Automation errors (e.g. `0x80040201` in Chrome) | `could not read this window's buttons`, after 3 tries | `src/win.rs:257` |
 | Nothing clickable reported | `no clickable elements found`; Space up says `no labels on screen to pick from` | `src/win.rs:257`, `src/win.rs:536` |
 | Element exists only as pixels (custom-drawn, Postman's ☰ and window buttons) | no label; nothing to read | — |
+| Chrome keeps a background tab's page in the tree, marked as on screen | only `BrowserRootView`, which holds what Chrome shows, is searched | `src/uia.rs` `in_view` |
 | A closed dialog lingers in the tree | ignored unless something in it is clickable | `src/uia.rs:163` |
