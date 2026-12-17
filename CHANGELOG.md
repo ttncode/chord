@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.7.12] - 2026-12-17
+
+### Fixed
+
+- Chrome pages no longer show stray labels on empty space. Chrome can keep reporting a background tab's page as visible, so its hidden buttons got labels on every other tab and took the place of real ones. Chord now scans only what Chrome has on screen, for `/ms` and `j` `k` too.
+
 ## [0.7.11] - 2026-12-16
 
 ### Changed
