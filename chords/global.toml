@@ -1,5 +1,7 @@
 # Global chords work in every app. Start them with a symbol so they never clash with app chords.
 #   /<letter>  switch to an app (its next window if it's already in front), start it if it isn't running
+# The last letter means the same in every group: h j k l = left/previous, down, up, right/next.
+# In /t (tabs) and /d (desktops) n = new; x = close there and in /w.
 name = "Global"
 
 # The panel lists these as a reminder while you type.
@@ -53,6 +55,7 @@ name = "Global"
 "/w]" = { name = "Window: right master (again: 1/4 middle, 1/4 left)", window = "right-master", repeat = true }
 "/wn" = { name = "Window: restore / minimize", shortcut = "win+down", repeat = true }
 "/wq" = { name = "Window: close", shortcut = "alt+f4" }
+"/wx" = { name = "Window: close", shortcut = "alt+f4" }
 "/wg" = { name = "Window: move with arrows", window = "move" }
 
 # Virtual desktops
@@ -110,7 +113,11 @@ name = "Global"
 "h" = { name = "Scroll left (hold)", mouse = "scroll-left", repeat = true }
 "l" = { name = "Scroll right (hold)", mouse = "scroll-right", repeat = true }
 
-# Tabs: Chrome, Firefox, Antigravity (VS Code). Windows Terminal has its own in windows-terminal.toml.
+# Tabs: Chrome, Firefox. Antigravity, Windows Terminal and Excel change some of these in their own files.
+"/tj" = { name = "Tab: next", shortcut = "ctrl+tab", repeat = true }
+"/tk" = { name = "Tab: previous", shortcut = "ctrl+shift+tab", repeat = true }
+"/tn" = { name = "Tab: new", shortcut = "ctrl+t" }
+"/tx" = { name = "Tab: close", shortcut = "ctrl+w" }
 "/th" = { name = "Tab: move left", shortcut = "ctrl+shift+pageup", repeat = true }
 "/tl" = { name = "Tab: move right", shortcut = "ctrl+shift+pagedown", repeat = true }
 

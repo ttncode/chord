@@ -8,4 +8,5 @@ title = "nvim"
 fe = { name = "Explorer", shortcut = "space e" }
 ff = { name = "Find files", shortcut = "space space" }
 fg = { name = "Grep", shortcut = "space /" }
+fs = { name = "Search in files", shortcut = "space /" }
 bd = { name = "Delete buffer", shortcut = "space b d" }

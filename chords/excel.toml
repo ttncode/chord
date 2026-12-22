@@ -5,3 +5,6 @@ app = "excel.exe"
 # Excel reports no position for its sheet tabs, so labels can't reach them: switch with these.
 tn = { name = "Next sheet", shortcut = "ctrl+pagedown", repeat = true }
 tp = { name = "Previous sheet", shortcut = "ctrl+pageup", repeat = true }
+"/tj" = { name = "Next sheet", shortcut = "ctrl+pagedown", repeat = true }
+"/tk" = { name = "Previous sheet", shortcut = "ctrl+pageup", repeat = true }
+"/tn" = { name = "New sheet", shortcut = "shift+f11" }

@@ -15,6 +15,7 @@ mh = { name = "Menu: Help", shortcut = "alt+h" }
 
 gd = { name = "Go to definition", shortcut = "f12" }
 gf = { name = "Go to file", shortcut = "ctrl+p" }
+ff = { name = "Find files", shortcut = "ctrl+p" }
 cp = { name = "Command palette", shortcut = "ctrl+shift+p" }
 
 fe = { name = "Focus Explorer", shortcut = "ctrl+shift+e" }
@@ -26,3 +27,8 @@ tt = { name = "Toggle terminal", shortcut = "ctrl+`" }
 fs = { name = "Search in files", shortcut = "ctrl+shift+f" }
 fg = { name = "Focus Source Control", shortcut = "ctrl+shift+g" }
 fd = { name = "Focus editor", shortcut = "ctrl+1" }
+
+# Ctrl+Tab goes by last use here and Ctrl+T searches symbols, so these override the global tab chords.
+"/tj" = { name = "Tab: next", shortcut = "ctrl+pagedown", repeat = true }
+"/tk" = { name = "Tab: previous", shortcut = "ctrl+pageup", repeat = true }
+"/tn" = { name = "Tab: new file", shortcut = "ctrl+n" }
