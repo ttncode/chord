@@ -473,6 +473,41 @@ pub fn repeat_candidate(ran: Option<(&str, &str)>, buffer: &str) -> String {
     buffer.to_string()
 }
 
+/// Letters already used up by label picks while Space stays held. The hook's buffer still starts with
+/// them; what follows is a new chord (`;ajjj` clicks label `aj`, then scrolls down twice).
+#[derive(Default)]
+pub struct Picked {
+    used: usize,
+    typed: usize,
+}
+
+impl Picked {
+    /// The hook's buffer changed: returns the part after the last pick.
+    pub fn typed<'a>(&mut self, buffer: &'a str) -> &'a str {
+        // A full buffer drops its first letter for the new one.
+        if self.typed == CHORD_CAP && buffer.len() == CHORD_CAP {
+            self.used = self.used.saturating_sub(1);
+        }
+        self.typed = buffer.len();
+        self.used = self.used.min(self.typed);
+        self.after(buffer)
+    }
+
+    pub fn after<'a>(&self, chord: &'a str) -> &'a str {
+        &chord[self.used.min(chord.len())..]
+    }
+
+    /// Everything typed so far picked a label.
+    pub fn pick(&mut self) {
+        self.used = self.typed;
+    }
+
+    /// Nothing is typed in the hook's buffer.
+    pub fn is_empty(&self) -> bool {
+        self.typed == 0
+    }
+}
+
 /// Effects (Caps Lock sends, chord runs) within `STORM_WINDOW_MS` that mean a feedback loop, not a
 /// person: like AutoHotkey's #MaxHotkeysPerInterval. A person tops out near 10 per second.
 pub const STORM_MAX: usize = 30;
@@ -1047,5 +1082,27 @@ mod tests {
             storm.hit(i);
         }
         assert!(!storm.hit(STORM_WINDOW_MS + 100));
+    }
+
+    #[test]
+    fn letters_after_a_label_pick_start_a_new_chord() {
+        let mut picked = Picked::default();
+        assert_eq!(picked.typed(";aj"), ";aj");
+        picked.pick();
+        assert_eq!(picked.after(";aj"), "", "releasing Space must not run the pick again");
+        assert_eq!(picked.typed(";ajj"), "j");
+        assert_eq!(picked.typed(";ajjj"), "jj");
+        assert_eq!(picked.typed(";a"), "", "Backspace reached into the picked letters");
+        assert_eq!(picked.typed(";a/"), "/");
+    }
+
+    #[test]
+    fn letters_after_a_pick_survive_a_full_buffer() {
+        let mut picked = Picked::default();
+        picked.typed(";aj");
+        picked.pick();
+        let full = format!(";aj{}", "j".repeat(CHORD_CAP - 3));
+        assert_eq!(picked.typed(&full).len(), CHORD_CAP - 3);
+        assert_eq!(picked.typed(&format!("{}k", &full[1..])), format!("{}k", "j".repeat(CHORD_CAP - 3)));
     }
 }

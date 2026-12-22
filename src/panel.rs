@@ -300,7 +300,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if let Some(overlay) = overlay() {
                 if wparam.0 == 1 {
                     if let Some((canvas, at)) = render_hints() {
-                        layer_show(overlay, canvas, at, style::HINTS_APPEAR_MS, 0);
+                        // No fade: labels are waited for, unlike the panel.
+                        layer_show(overlay, canvas, at, 0, 0);
                     }
                 } else {
                     layer_hide_now(overlay);
@@ -334,7 +335,7 @@ fn layer_show(hwnd: HWND, canvas: Canvas, at: POINT, appear_ms: u32, drop: i32) 
         let anim = match layers.get(&(hwnd.0 as isize)).map(|l| l.anim) {
             // Already up (or coming up): just swap the content, so typing never flickers.
             Some(anim @ (Anim::Still | Anim::In { .. })) if visible => anim,
-            _ if motion() => Anim::In { start: Instant::now(), duration: appear_ms, drop },
+            _ if appear_ms > 0 && motion() => Anim::In { start: Instant::now(), duration: appear_ms, drop },
             _ => Anim::Still,
         };
         let layer = Layer { canvas, at, anim };

@@ -57,7 +57,6 @@ pub const HINT_RADIUS: i32 = 3;
 
 pub const APPEAR_MS: u32 = 160;
 pub const DISAPPEAR_MS: u32 = 120;
-pub const HINTS_APPEAR_MS: u32 = 90;
 /// The panel drops into place by this much while it fades in, like Spotlight.
 pub const APPEAR_DROP: i32 = 8;
 

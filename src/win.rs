@@ -48,7 +48,7 @@ use crate::panel;
 use crate::layout::Layout;
 use crate::window;
 use crate::keys::{Key, parse_shortcut};
-use crate::machine::{Effect, Machine, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, repeat_candidate, step, glide_direction, glide_speed};
+use crate::machine::{Effect, Machine, Picked, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, repeat_candidate, step, glide_direction, glide_speed};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CAPS: [Key; 1] = [Key { vk: VK_CAPITAL, extended: false }];
@@ -249,12 +249,15 @@ struct Hints {
     kind: Mouse,
     area: RECT,
     targets: Vec<(hints::Rect, String)>,
+    /// What to label again when Caps Lock asks for the next pick.
+    hint: Hint,
     /// Targets are scroll areas: each label sits where the pointer will go.
     areas: bool,
 }
 
 impl Hints {
-    fn scan(hwnd: HWND, key: &str, kind: Mouse) -> Option<Self> {
+    fn scan(hwnd: HWND, key: &str, hint: Hint) -> Option<Self> {
+        let kind = hint.click;
         if uia::DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
             let _ = std::fs::write("hints-debug.txt", "");
         }
@@ -310,7 +313,7 @@ impl Hints {
             rects = kept;
         };
         let targets = rects.into_iter().zip(labels).collect::<Vec<_>>();
-        Some(Self { key: key.to_string(), kind, area, targets, areas })
+        Some(Self { key: key.to_string(), kind, area, targets, hint, areas })
     }
 
     fn show(&self, typed: &str) {
@@ -331,6 +334,10 @@ impl Hints {
         hints::spot(r, &self.targets.iter().map(|&(r, _)| r).collect::<Vec<_>>())
     }
 
+    fn has(&self, label: &str) -> bool {
+        self.targets.iter().any(|(_, l)| l == label)
+    }
+
     fn click(&self, label: &str) {
         match self.targets.iter().find(|(_, l)| l == label) {
             Some(&(r, _)) => {
@@ -340,7 +347,13 @@ impl Hints {
                 }
                 match self.kind {
                     Mouse::Drag => window::drag_at(x, y),
-                    Mouse::Point | Mouse::Hover => window::move_pointer(x, y),
+                    Mouse::Point => {
+                        window::move_pointer(x, y);
+                        // A picked area is the choice: the next scroll must not aim at a bigger one.
+                        let front = unsafe { GetForegroundWindow() };
+                        *AIMED.lock().unwrap_or_else(|e| e.into_inner()) = Some((front.0 as isize, (x, y)));
+                    }
+                    Mouse::Hover => window::move_pointer(x, y),
                     click => click_and_return(x, y, click),
                 }
             }
@@ -348,6 +361,10 @@ impl Hints {
         }
     }
 }
+
+const CLICK_WAIT: Duration = Duration::from_millis(100);
+/// From a label's click until the window is worth labelling again.
+const PICK_SETTLE: Duration = Duration::from_millis(250);
 
 /// Clicks at (`x`, `y`) and puts the pointer back where it was.
 fn click_and_return(x: i32, y: i32, click: Mouse) {
@@ -359,7 +376,7 @@ fn click_and_return(x: i32, y: i32, click: Mouse) {
 
     // Apps that open a menu at GetCursorPos read it only when they handle the click.
     // shortcut: fixed wait; a slower app opens its menu at the old spot, raise it if that shows up.
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(CLICK_WAIT);
     // Not `move_pointer`: its absolute coordinates round, and the pointer would creep click by click.
     let _ = unsafe { SetCursorPos(from.x, from.y) };
 
@@ -391,6 +408,11 @@ pub fn run(chords_dir: PathBuf) {
     let mut session: Option<Session> = None;
     let mut hints: Option<Hints> = None;
     let mut buffer = String::new();
+    let mut picked = Picked::default();
+    // The label pick made last, and when: Caps Lock with nothing typed after it labels the window again.
+    let mut last_pick: Option<(Hint, Instant)> = None;
+    // The last chord run with Caps Lock or Shift: (the hook's letters, the part after a pick).
+    let mut kept: Option<(String, String)> = None;
     let mut storm = Storm::default();
     let started = Instant::now();
     let mut held: Option<Held> = None;
@@ -454,6 +476,7 @@ pub fn run(chords_dir: PathBuf) {
                 ran = None;
                 search = None;
                 buffer.clear();
+                picked = Picked::default();
                 end_hints(&mut hints);
                 let s = Session::start(&chords_dir);
                 panel::show(s.view(""));
@@ -462,16 +485,29 @@ pub fn run(chords_dir: PathBuf) {
             }
             Effect::Show(chord) | Effect::Erase(chord) => {
                 let typed_letter = matches!(effect, Effect::Show(_));
-                buffer = chord.as_str().to_string();
+                buffer = picked.typed(chord.as_str()).to_string();
                 show(&buffer);
                 if let Some(h) = &hints {
                     match buffer.strip_prefix(h.key.as_str()) {
+                        // No label starts with another one, so a whole label needs no Space release.
+                        Some(typed) if typed_letter && h.has(typed) => {
+                            last_pick = Some((h.hint, Instant::now()));
+                            click_hint(&mut hints, &buffer);
+                            picked.pick();
+                            buffer.clear();
+                            ran = None;
+                            continue;
+                        }
                         Some(typed) => {
                             h.show(typed);
                             continue;
                         }
                         None => end_hints(&mut hints),
                     }
+                }
+                // The pick may have opened another window or app.
+                if typed_letter && buffer.len() == 1 && chord.as_str().len() > 1 {
+                    session = Some(Session::start(&chords_dir));
                 }
                 let Some(s) = &session else { continue };
                 let candidate = repeat_candidate(ran.as_ref().map(|(t, c)| (t.as_str(), c.as_str())), &buffer);
@@ -496,18 +532,38 @@ pub fn run(chords_dir: PathBuf) {
                     panel::show(s.view(&buffer));
                 }
             }
-            Effect::FireKeep(chord) => {
+            Effect::FireKeep(letters) => {
+                let letters = letters.as_str();
+                let chord = match &kept {
+                    Some((raw, chord)) if picked.is_empty() && raw == letters => chord.clone(),
+                    _ => picked.after(letters).to_string(),
+                };
+                kept = Some((letters.to_string(), chord.clone()));
                 // A Caps tap ran (and cleared) the typed letters; Shift + letter keeps them.
-                if chord.as_str() == buffer {
+                if chord == buffer {
                     buffer.clear();
+                    picked = Picked::default();
                 }
                 let Some(s) = &session else { continue };
-                match s.hint_prefix(chord.as_str()) {
+                if let (true, Some((hint, at))) = (chord.is_empty(), last_pick) {
+                    // The click may still be changing the window.
+                    std::thread::sleep(PICK_SETTLE.saturating_sub(at.elapsed()));
+                    end_hints(&mut hints);
+                    hints = open_hints("", "", hint);
+                    if hints.is_none() {
+                        panel::show(s.view(""));
+                    }
+                    continue;
+                }
+                let chord = chord.as_str();
+                let open = hints.as_ref().filter(|h| chord.starts_with(h.key.as_str())).map(|h| h.hint);
+                match open.or_else(|| s.hint_prefix(chord).map(|(_, hint)| hint)) {
                     // Caps repeat or Shift on a hint chord or a label pick: click the label if labels
                     // are up, then show fresh labels for the next pick (the click may change the window).
-                    Some((_, kind)) => {
-                        if click_hint(&mut hints, chord.as_str()) {
-                            std::thread::sleep(Duration::from_millis(150));
+                    Some(kind) => {
+                        last_pick = Some((kind, Instant::now()));
+                        if click_hint(&mut hints, chord) {
+                            std::thread::sleep(PICK_SETTLE.saturating_sub(CLICK_WAIT));
                         }
                         let key = s.hint_prefix(&buffer).map_or(0, |(len, _)| len);
                         hints = open_hints(&buffer[..key], &buffer[key..], kind);
@@ -517,7 +573,7 @@ pub fn run(chords_dir: PathBuf) {
                     }
                     None => {
                         end_hints(&mut hints);
-                        fire(&chords_dir, chord.as_str());
+                        fire(&chords_dir, chord);
                         panel::show(s.view(&buffer));
                     }
                 }
@@ -571,16 +627,17 @@ pub fn run(chords_dir: PathBuf) {
                 end_hints(&mut hints);
                 say!("  (cancelled)");
             }
-            Effect::Fire(chord) => {
+            Effect::Fire(letters) => {
                 panel::hide();
-                let hint_chord = session.as_ref().is_some_and(|s| s.hint_prefix(chord.as_str()).is_some());
-                if ran.take().is_some_and(|(typed, _)| typed == chord.as_str()) {
-                    // Already ran while its letter was held.
-                } else if !click_hint(&mut hints, chord.as_str()) {
+                let chord = picked.after(letters.as_str());
+                let hint_chord = session.as_ref().is_some_and(|s| s.hint_prefix(chord).is_some());
+                if chord.is_empty() || ran.take().is_some_and(|(typed, _)| typed == chord) {
+                    // Already ran: a label once it was typed, a repeat chord while its letter was held.
+                } else if !click_hint(&mut hints, chord) {
                     if hint_chord {
                         say!("  -> no labels on screen to pick from");
                     } else {
-                        fire(&chords_dir, chord.as_str());
+                        fire(&chords_dir, chord);
                     }
                 }
                 // Space is up: a window carried to another desktop lands there.
@@ -632,7 +689,7 @@ fn open_hints(key: &str, typed: &str, hint: Hint) -> Option<Hints> {
         true => unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()?,
         false => unsafe { GetForegroundWindow() },
     };
-    let hints = Hints::scan(hwnd, key, hint.click)?;
+    let hints = Hints::scan(hwnd, key, hint)?;
     hints.show(typed);
     Some(hints)
 }
@@ -729,7 +786,7 @@ fn run_action(action: &Action) {
     }
 }
 
-/// (window, pointer) `aim_wheel` last checked: tapping `j` again doesn't scan again.
+/// (window, pointer) `aim_wheel` last checked, or a label pick chose: tapping `j` again doesn't scan again.
 static AIMED: std::sync::Mutex<Option<(isize, (i32, i32))>> = std::sync::Mutex::new(None);
 
 /// The wheel scrolls what is under the pointer, not what has focus: a pointer resting on a page header,
@@ -742,7 +799,13 @@ fn aim_wheel() {
         GetForegroundWindow()
     };
     let mut checked = AIMED.lock().unwrap_or_else(|e| e.into_inner());
-    if *checked == Some((hwnd.0 as isize, (p.x, p.y))) {
+    // `move_pointer` rounds: the pointer can rest a pixel off.
+    let rests_at = |(x, y): (i32, i32)| (x - p.x).abs() <= 1 && (y - p.y).abs() <= 1;
+    if checked.is_some_and(|(window, at)| window == hwnd.0 as isize && rests_at(at)) {
+        return;
+    }
+    if uia::scrolls_at(hwnd, p) {
+        *checked = Some((hwnd.0 as isize, (p.x, p.y)));
         return;
     }
     // An empty read may be a browser still building its tree: check again next time.

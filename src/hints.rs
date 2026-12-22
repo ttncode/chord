@@ -16,6 +16,11 @@ const SAME: i32 = 6;
 /// Elements thinner than this (pixels) are resize bars (Electron's sashes), not things to click.
 const MIN_SIDE: i32 = 6;
 
+/// A generic box at most this thick (pixels) and `STRIP_LENGTH` times as long is an edge or a resize bar
+/// too, not a thing to click.
+const STRIP_SIDE: i32 = 16;
+const STRIP_LENGTH: i32 = 40;
+
 /// An item row is cut to this many times its height from its left edge before its middle is clicked.
 const ITEM_WIDTH_PER_HEIGHT: i32 = 4;
 
@@ -27,6 +32,9 @@ const MAX_SHOWN: f64 = 95.0;
 
 /// The "shown" percentage `uia::scrollable_rects` gives a page's main landmark.
 pub const MAIN: f64 = -1.0;
+
+/// The "shown" percentage `uia::scrollable_rects` gives a navigation landmark.
+pub const NAVIGATION: f64 = 0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -40,6 +48,8 @@ pub enum Kind {
     Text,
     /// A button: one inside another control (a tab's close button) still gets a label.
     Button,
+    /// A menu entry; one holding others is only a row around them (Chrome's zoom buttons).
+    MenuItem,
     /// A scroll bar: neither it nor its arrows get a label, as the scroll chords do its job.
     ScrollBar,
     /// Tree or list item: an open one's box also covers the items nested in it.
@@ -52,7 +62,8 @@ pub enum Kind {
 
 /// The rectangles worth a label, top-left first. Containers (lists, panes) are already left out by
 /// type. Anything inside a real control is a part of it (a file row's cells, a button's text) and
-/// gets no label, except buttons (a tab's close button) and items nested in an open item (a folder's files), which keep theirs while
+/// gets no label, except buttons (a tab's close button), links in an item whose own click misses them
+/// (GitHub's issue titles) and items nested in an open item (a folder's files), which keep theirs while
 /// the open item is cut down to its own row above them. A generic box holding other clickable
 /// things gives way to them (Vimium's rule for web pages). Near-duplicates and mostly overlapping
 /// ones get one. Scroll bars and their parts get none. Cells hold no parts: a checkbox or a button in
@@ -66,6 +77,11 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     let contains = |a: Rect, b: Rect| a.0 <= b.0 && a.1 <= b.1 && a.2 >= b.2 && a.3 >= b.3 && !same(a, b);
     let (texts, elements): (Vec<(Rect, Kind)>, Vec<(Rect, Kind)>) = elements.into_iter().partition(|&(_, k)| k == Kind::Text);
     let elements: Vec<(Rect, Kind)> = elements.into_iter().filter(|(r, _)| r.2 - r.0 >= MIN_SIDE && r.3 - r.1 >= MIN_SIDE).collect();
+    let strip = |r: Rect| {
+        let (w, h) = (r.2 - r.0, r.3 - r.1);
+        w.min(h) <= STRIP_SIDE && w.max(h) >= STRIP_LENGTH * w.min(h)
+    };
+    let elements: Vec<(Rect, Kind)> = elements.into_iter().filter(|&(r, k)| k != Kind::Generic || !strip(r)).collect();
     let in_scroll_bar = |r: Rect| elements.iter().any(|&(bar, k)| k == Kind::ScrollBar && (same(bar, r) || contains(bar, r)));
     let elements: Vec<(Rect, Kind)> = elements.iter().copied().filter(|&(r, _)| !in_scroll_bar(r)).collect();
     // In tree order an element's parts follow it directly. One elsewhere on the screen in between means
@@ -75,6 +91,18 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
         let touches = |a: Rect, b: Rect| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
         let (a, b) = (elements[i].0, elements[j].0);
         elements[i.min(j) + 1..i.max(j)].iter().any(|&(between, _)| !touches(between, a) && !touches(between, b))
+    };
+    // An open item is cut down to its own row. The click goes to the middle: keep it on the name, as a row
+    // can run past the visible columns (Explorer's details view) or far beyond its text.
+    let item_row = |r: Rect| {
+        let nested_top = elements.iter().filter(|&&(inner, k)| k == Kind::Item && contains(r, inner) && inner.1 > r.1).map(|(inner, _)| inner.1).min();
+        let bottom = nested_top.unwrap_or(r.3);
+        (r.0, r.1, r.2.min(r.0 + ITEM_WIDTH_PER_HEIGHT * (bottom - r.1)), bottom)
+    };
+    let clicked_by = |item: Rect, link: Rect| {
+        let row = item_row(item);
+        let (x, y) = ((row.0 + row.2) / 2, (row.1 + row.3) / 2);
+        (link.0..link.2).contains(&x) && (link.1..link.3).contains(&y)
     };
     let mut kept: Vec<(Rect, Kind, usize)> = Vec::new();
     let holds_control = |r: Rect| elements.iter().any(|&(inner, k)| k != Kind::Generic && contains(r, inner));
@@ -89,20 +117,23 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
         } else if kind == Kind::Cell && elements.iter().any(|&(row, k)| k == Kind::Cell && contains(row, r)) {
             continue;
         }
+        let holds_menu_items = kind == Kind::MenuItem && elements.iter().any(|&(inner, k)| k == Kind::MenuItem && contains(r, inner));
+        if holds_menu_items {
+            continue;
+        }
         let part_of_a_control = kind != Kind::Button
             && elements.iter().enumerate().any(|(j, &(outer, k))| {
-                !matches!(k, Kind::Generic | Kind::Cell) && !(k == Kind::Item && kind == Kind::Item) && contains(outer, r) && !apart(i, j)
+                !matches!(k, Kind::Generic | Kind::Cell)
+                    && !(k == Kind::Item && kind == Kind::Item)
+                    && !(k == Kind::MenuItem && kind == Kind::MenuItem)
+                    && contains(outer, r)
+                    && !(k == Kind::Item && kind == Kind::Link && !clicked_by(outer, r))
+                    && !apart(i, j)
             });
         // A row holding links and icons (Roundcube's mail row) keeps its label: clicking it selects the row.
         let box_around_others = kind == Kind::Generic && elements.iter().enumerate().any(|(j, &(inner, _))| contains(r, inner) && !apart(i, j));
         if kind == Kind::Item {
-            let nested_top = elements.iter().filter(|&&(inner, k)| k == Kind::Item && contains(r, inner) && inner.1 > r.1).map(|(inner, _)| inner.1).min();
-            if let Some(top) = nested_top {
-                r.3 = top;
-            }
-            // The click goes to the middle: keep it on the name, as a row can run past the visible
-            // columns (Explorer's details view) or far beyond its text.
-            r.2 = r.2.min(r.0 + ITEM_WIDTH_PER_HEIGHT * (r.3 - r.1));
+            r = item_row(r);
         }
         if kind == Kind::Link {
             let title = texts.iter().map(|&(t, _)| t).filter(|&t| contains(r, t)).max_by_key(|t| (t.3 - t.1, t.1));
@@ -110,9 +141,10 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
                 r = title;
             }
         }
-        // A button on the edge of an item (Discord's Remove on an attachment card) is not a part of it.
+        // A button on the edge of an item (Discord's Remove on an attachment card) is not a part of it,
+        // nor is a link that got past `part_of_a_control`.
         let overlaps = |k: Rect, k_kind: Kind, j: usize| {
-            let on_an_item = kind == Kind::Button && matches!(k_kind, Kind::Item | Kind::Cell);
+            let on_an_item = matches!(kind, Kind::Button | Kind::Link) && matches!(k_kind, Kind::Item | Kind::Cell);
             mostly_overlap(k, r) && !contains(k, r) && !contains(r, k) && !on_an_item && !apart(i, j)
         };
         if !part_of_a_control && !box_around_others && !kept.iter().any(|&(k, k_kind, j)| same(k, r) || overlaps(k, k_kind, j)) {
@@ -155,6 +187,7 @@ fn mostly_overlap(a: Rect, b: Rect) -> bool {
 /// Unlike `targets`, nested ones all stay: a page and the panel scrolling inside it are both choices.
 /// Near-duplicates get one. A main landmark (`MAIN`) counts only where no real scroll area overlaps it:
 /// ChatGPT reports its chat scroller as a 2×1 pixel stub, but the wheel over its main landmark scrolls it.
+/// A navigation landmark (`NAVIGATION`) gives way to a scroll area filling at least half of it.
 pub fn areas(rects: Vec<(Rect, f64)>) -> Vec<Rect> {
     let same = |a: Rect, b: Rect| {
         (a.0 - b.0).abs() <= SAME && (a.1 - b.1).abs() <= SAME && (a.2 - b.2).abs() <= SAME && (a.3 - b.3).abs() <= SAME
@@ -164,8 +197,12 @@ pub fn areas(rects: Vec<(Rect, f64)>) -> Vec<Rect> {
     let rects: Vec<(Rect, f64)> = rects.into_iter().filter(worth).collect();
     let cross = |a: Rect, b: Rect| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
     let scrolls_inside = |m: Rect| rects.iter().any(|&(r, shown)| shown > 0.0 && cross(r, m));
+    let area = |r: Rect| i64::from(r.2 - r.0) * i64::from(r.3 - r.1);
+    let scroll_box_reported = |n: Rect| {
+        rects.iter().any(|&(r, shown)| shown > 0.0 && cut(r, n) == r && 2 * area(r) >= area(n))
+    };
     for &(r, shown) in &rects {
-        if shown == MAIN && scrolls_inside(r) {
+        if shown == MAIN && scrolls_inside(r) || shown == NAVIGATION && scroll_box_reported(r) {
             continue;
         }
         if !kept.iter().any(|&k| same(k, r)) {
@@ -182,7 +219,7 @@ pub fn areas(rects: Vec<(Rect, f64)>) -> Vec<Rect> {
 /// landmarks (0) don't count, as they may not scroll at all; main landmarks (`MAIN`) do, as `areas`
 /// keeps them.
 pub fn aim(rects: Vec<(Rect, f64)>, pointer: (i32, i32)) -> Option<(i32, i32)> {
-    let areas = areas(rects.into_iter().filter(|&(_, shown)| shown != 0.0).collect());
+    let areas = areas(rects.into_iter().filter(|&(_, shown)| shown != NAVIGATION).collect());
     let inside = |r: &Rect| (r.0..r.2).contains(&pointer.0) && (r.1..r.3).contains(&pointer.1);
     if areas.iter().any(inside) {
         return None;
@@ -205,6 +242,13 @@ pub fn spot(area: Rect, all: &[Rect]) -> (i32, i32) {
         .filter(free)
         .min_by_key(|&(x, y)| (x - centre.0).pow(2) + (y - centre.1).pow(2))
         .unwrap_or(centre)
+}
+
+/// The part of `rect` inside `window`; empty when there is none.
+pub fn cut(rect: Rect, window: Rect) -> Rect {
+    let inside = |x: i32, y: i32| (x.clamp(window.0, window.2), y.clamp(window.1, window.3));
+    let ((left, top), (right, bottom)) = (inside(rect.0, rect.1), inside(rect.2, rect.3));
+    (left, top, right, bottom)
 }
 
 pub fn labels(count: usize) -> Vec<String> {
@@ -267,6 +311,18 @@ mod tests {
         // Antigravity: the sash left of the editor starts 2 px before the first tab.
         let (sash, tab) = ((356, 85, 360, 1008), (358, 85, 603, 115));
         assert_eq!(targets(vec![generic(sash), control(tab), generic((358, 1006, 1890, 1010))]), vec![tab]);
+    }
+
+    #[test]
+    fn long_empty_strips_get_no_label_and_do_not_take_a_buttons() {
+        // Google Translate: a focusable strip along the page's top edge covers the corner of its menu button.
+        let (strip, menu) = ((0, 121, 1905, 131), (12, 129, 60, 177));
+        assert_eq!(targets(vec![button(menu), generic(strip)]), vec![menu]);
+        // ChatGPT: the bar that resizes the sidebar.
+        assert_eq!(targets(vec![generic((334, 69, 350, 1040))]), vec![]);
+        // A clickable line of text is no strip, nor is a real control of that shape.
+        let (line, address) = ((400, 300, 900, 316), (0, 10, 1905, 26));
+        assert_eq!(targets(vec![control(address), generic(line)]), vec![address, line]);
     }
 
     #[test]
@@ -441,6 +497,28 @@ mod tests {
     }
 
     #[test]
+    fn a_link_in_an_item_keeps_its_label_unless_the_items_click_lands_on_it() {
+        // GitHub's pull requests: the row's click falls between the title and the author.
+        let link = |r: Rect| (r, Kind::Link);
+        let (row, title, author) = ((465, 545, 1696, 612), (505, 554, 962, 575), (562, 583, 607, 599));
+        assert_eq!(targets(vec![item(row), link(title), link(author)]), vec![(465, 545, 733, 612), title, author]);
+        // A menu entry that is all link needs one label.
+        let (entry, whole) = ((8, 240, 240, 270), (16, 245, 230, 265));
+        assert_eq!(targets(vec![item(entry), link(whole)]), vec![(8, 240, 128, 270)]);
+    }
+
+    #[test]
+    fn menu_items_in_a_row_get_labels_instead_of_the_row() {
+        // Chrome's menu: New tab, New window and Incognito share one entry; History is a plain one.
+        let menu_item = |r: Rect| (r, Kind::MenuItem);
+        let (row, new_tab) = ((1578, 92, 1920, 156), (1590, 92, 1691, 148));
+        let (new_window, incognito) = ((1699, 92, 1799, 148), (1807, 92, 1908, 148));
+        let history = (1578, 279, 1920, 311);
+        let got = targets(vec![menu_item(row), menu_item(new_tab), menu_item(new_window), menu_item(incognito), menu_item(history), generic((1614, 285, 1700, 305))]);
+        assert_eq!(got, vec![new_tab, new_window, incognito, history]);
+    }
+
+    #[test]
     fn a_wide_item_row_is_clicked_near_its_name_not_its_middle() {
         // Explorer's details rows run past the visible columns: their middle can be off screen.
         let row = (313, 241, 3000, 262);
@@ -482,11 +560,23 @@ mod tests {
     }
 
     #[test]
+    fn an_area_is_cut_to_the_part_the_window_shows() {
+        // YouTube: the sidebar landmark runs on below the window, past the box that scrolls in it.
+        let (window, sidebar, scroller) = ((0, 0, 1920, 1040), (0, 165, 192, 1136), (0, 165, 192, 1040));
+        assert_eq!(cut(sidebar, window), scroller);
+        assert_eq!(cut(scroller, window), scroller);
+        // Nothing of it on screen: empty, not inside out.
+        assert_eq!(cut((0, 1100, 192, 1200), window), (0, 1040, 192, 1040));
+    }
+
+    #[test]
     fn a_main_landmark_counts_only_where_nothing_inside_it_reports_scrolling() {
         // ChatGPT: sidebar navigation and list, a main landmark, a 2x1 stub for the chat scroller.
         let (nav, list, main, stub) = ((0, 173, 340, 1040), (0, 252, 340, 976), (340, 121, 1920, 1040), (746, 964, 748, 965));
         let got = areas(vec![(nav, 0.0), (list, 75.0), (main, MAIN), (stub, 4.0)]);
-        assert_eq!(got, vec![main, nav, list]);
+        assert_eq!(got, vec![main, list]);
+        // A small scroll area leaves the rest of the sidebar to its landmark.
+        assert_eq!(areas(vec![(nav, NAVIGATION), ((0, 300, 340, 500), 50.0)]), vec![nav, (0, 300, 340, 500)]);
         // GitHub: the page scrolls, so its main landmark is not a second choice.
         let (page, main) = ((0, 75, 1905, 995), (0, 140, 1905, 995));
         assert_eq!(areas(vec![(page, 60.0), (main, MAIN)]), vec![page]);

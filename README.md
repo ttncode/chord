@@ -28,7 +28,7 @@ Quit with `Ctrl + Space + Esc` or the tray menu. Only one copy runs at a time. I
 
 ## Quick start
 
-Hold Caps Lock, then hold Space, type `/e`, release Space: a File Explorer window opens. Then try `;` in that window: blue labels appear on its buttons; type a label's letters and release Space to click it.
+Hold Caps Lock, then hold Space, type `/e`, release Space: a File Explorer window opens. Then try `;` in that window: blue labels appear on its buttons; type a label's letters and it's clicked.
 
 Inside chord mode:
 
@@ -68,7 +68,7 @@ Each chord has a `name` and exactly one action. Add `repeat = true` to run it as
 | `palette` | Opens the command palette (`Ctrl+Shift+P`), waits 0.4 s, types the text, presses Enter. If the palette opens slower, the text lands in your file: use a `shortcut` where one exists | `"Collapse Folders in Explorer"` |
 | `focus` | Brings the app's window to the front (its next window when it's already in front). Optional `launch` runs when it isn't open | `focus = "windowsterminal.exe", launch = "wt"` |
 | `mouse` | `click`, `right-click`, `double-click`, `triple-click`, `middle-click`, `scroll-up`, `scroll-down`, `scroll-left`, `scroll-right`, `back`, `forward` at the pointer. `drag` holds the left button down; run it again to let go. While it holds the button, the arrow keys move the pointer even with Space let go. To drag a file, or a window by its title bar: point at it, run `/mg`, move with the arrow keys, press `Enter` (or run `/mg` again) to drop, or `Esc` to cancel | `mouse = "click"` |
-| `hints` | Blue labels on every clickable element of the window; type a label, release Space, it's clicked (`click`, `right-click`, `double-click`, `middle-click`: opens a link in a new tab; the pointer goes back to where it was after the click; `scroll`: labels the scrollable areas and moves the pointer to the picked one, so `j` `k` scroll it — apps that report no scroll areas get labels on clickable elements instead; `drag`: the first pick presses the left button on that element, the next pick slides it to another label and lets go. `=` then a label, `Caps Lock`, a second label, release Space drags a file into a folder. Between the picks, the arrow keys move the pointer, `Enter` drops it right there and `Esc` cancels; `hover`: moves the pointer onto the picked element without clicking, so it shows its hover state or tooltip). Add `on = "taskbar"` to label the taskbar instead | `hints = "click"`, `hints = "right-click", on = "taskbar"` |
+| `hints` | Blue labels on every clickable element of the window; type a label and it's clicked (`click`, `right-click`, `double-click`, `middle-click`: opens a link in a new tab; the pointer goes back to where it was after the click; `scroll`: labels the scrollable areas and moves the pointer to the picked one, so `j` `k` scroll it — apps that report no scroll areas get labels on clickable elements instead; `drag`: the first pick presses the left button on that element, the next pick slides it to another label and lets go. `=` then a label, `Caps Lock`, a second label, release Space drags a file into a folder. Between the picks, the arrow keys move the pointer, `Enter` drops it right there and `Esc` cancels; `hover`: moves the pointer onto the picked element without clicking, so it shows its hover state or tooltip). Add `on = "taskbar"` to label the taskbar instead | `hints = "click"`, `hints = "right-click", on = "taskbar"` |
 | `window` | Moves and resizes the window in front on its monitor, without the taskbar's area and with no gaps between snapped windows. `left` `right` `top` `bottom` (half; run again for 2/3, then 1/3), `maximize` (again: restore), `center` (70% × 80%), `padded` (gaps of 50 px top, 30 px sides, 10 px bottom), `top-left` `top-right` `bottom-left` `bottom-right` (quarters), `left-third` `middle-third` `right-third`, `narrow-left` `wide-center` `narrow-right` (25% · 50% · 25% columns), `left-master` `right-master` (half; run again for the 25% columns), `previous-desktop` `next-desktop` (takes the window to that virtual desktop: it hides while you tap through desktops and shows up on the last one when you release Space; admin windows don't move), `move` (Windows' own Move: the arrow keys move the window, `Enter` drops it, `Esc` puts it back). Running again steps on only while the window stays where the last run put it | `window = "left"` |
 | `shell` | Runs the command exactly as written (`cmd /S /C "…"`), without a console window | `'start "" "C:\path\app.exe"'` |
 
@@ -90,11 +90,11 @@ Chord letters: `a`–`z`, `0`–`9` and `` ; = , - . / [ ] ' ``. Start global ch
 
 | File | Chords |
 |---|---|
-| `global.toml` | Apps: `/a` Antigravity · `/t` Terminal · `/c` Chrome · `/f` Firefox · `/p` Postman · `/b` Bruno · `/dbx` DBX · `/m` Mattermost · `/n` Notelet · `/ft` Boost Focus Timer · `/o` Outlook · `/g` Everything · `/=` Notepad++ · `/x` Excel · `/w` Word · `/e` new File Explorer. Window: `/wh` `/wl` `/wk` `/wj` halves (tap the last letter again for 2/3, then 1/3) · `/wf` maximize · `/wc` center · `/wp` padded focus · `/wu` `/wi` `/wm` `/w,` quarters · `/w1` `/w2` `/w3` thirds · `/w4` `/w5` `/w6` 25/50/25 columns · `/w[` `/w]` left / right master · `/wn` minimize · `/wq` close · `/wg` move with the arrow keys. Desktops: `/dh` `/dl` move the window in front to the previous / next desktop and follow it (switch with Windows' own `Win+Ctrl+Left/Right`) · `/dn` new · `/dx` close. System: `/ss` screenshot · `/sv` clipboard · `/se` emoji · `/sl` lock · `/st` Task Manager · `/si` `/sw` `/sb` `/sd` `/sk` Settings pages · `/sn` notifications · `/sr` Run · `/sx` power menu · `/r` DeepL. Media: `/vj` `/vk` volume · `/vm` mute · `/vp` play · `/vh` `/vl` tracks. Mouse: `/mc` `/mr` `/md` `/m3` `/mm` clicks (`/m3` triple-click) · `/mh` `/mj` `/mk` `/ml` scroll · `/mp` `/mn` back / forward · `/mt` `/mb` top / bottom · `/ms` pick the area `j` `k` scroll · `/mg` hold / drop the left button (drag). Labels: `;` click · `'` right-click · `[` middle-click (new tab) · `]` double-click (open a file in Explorer) · `=` drag (pick up, then drop) · `/mo` hover |
-| `antigravity.toml` | `mf` `me` `ms` `mv` `mg` `mr` `mt` `mh` menus (File, Edit, Selection, View, Go, Run, Terminal, Help) · `gd` go to definition · `gf` go to file · `cp` command palette · `fe` focus Explorer · `ts` toggle sidebar · `ca` collapse folders · `tt` toggle terminal · `fs` search in files · `fg` source control · `fd` focus editor |
-| `windows-terminal.toml` | `nt` new tab · `cx` close pane · `tn` / `tp` next / previous tab (set the tab switcher to "In order") · `sv` / `sh` split right / down |
-| `excel.toml` | `tn` / `tp` next / previous sheet (Excel doesn't report where its sheet tabs are, so labels can't reach them) |
-| `lazyvim.toml` | `fe` explorer · `ff` find files · `fg` grep · `bd` delete buffer (Normal mode) |
+| `global.toml` | Apps: `/a` Antigravity · `/t` Terminal · `/c` Chrome · `/f` Firefox · `/p` Postman · `/b` Bruno · `/dbx` DBX · `/m` Mattermost · `/n` Notelet · `/ft` Boost Focus Timer · `/o` Outlook · `/g` Everything · `/=` Notepad++ · `/x` Excel · `/w` Word · `/e` new File Explorer. Window: `/wh` `/wl` `/wk` `/wj` halves (tap the last letter again for 2/3, then 1/3) · `/wf` maximize · `/wc` center · `/wp` padded focus · `/wu` `/wi` `/wm` `/w,` quarters · `/w1` `/w2` `/w3` thirds · `/w4` `/w5` `/w6` 25/50/25 columns · `/w[` `/w]` left / right master · `/wn` minimize · `/wq` / `/wx` close · `/wg` move with the arrow keys. Desktops: `/dh` `/dl` move the window in front to the previous / next desktop and follow it (switch with Windows' own `Win+Ctrl+Left/Right`) · `/dn` new · `/dx` close. System: `/ss` screenshot · `/sv` clipboard · `/se` emoji · `/sl` lock · `/st` Task Manager · `/si` `/sw` `/sb` `/sd` `/sk` Settings pages · `/sn` notifications · `/sr` Run · `/sx` power menu · `/r` DeepL. Media: `/vj` `/vk` volume · `/vm` mute · `/vp` play · `/vh` `/vl` tracks. Mouse: `/mc` `/mr` `/md` `/m3` `/mm` clicks (`/m3` triple-click) · `/mh` `/mj` `/mk` `/ml` scroll · `/mp` `/mn` back / forward · `/mt` `/mb` top / bottom · `/ms` pick the area `j` `k` scroll · `/mg` hold / drop the left button (drag). Labels: `;` click · `'` right-click · `[` middle-click (new tab) · `]` double-click (open a file in Explorer) · `=` drag (pick up, then drop) · `/mo` hover |
+| `antigravity.toml` | `mf` `me` `ms` `mv` `mg` `mr` `mt` `mh` menus (File, Edit, Selection, View, Go, Run, Terminal, Help) · `gd` go to definition · `gf` / `ff` find a file · `cp` command palette · `fe` focus Explorer · `ts` toggle sidebar · `ca` collapse folders · `tt` toggle terminal · `fs` search in files · `fg` source control · `fd` focus editor · `/tj` `/tk` `/tn` tabs |
+| `windows-terminal.toml` | `nt` new tab · `cx` close pane · `tn` / `tp` next / previous tab (set the tab switcher to "In order") · `sv` / `sh` split right / down · `/tn` `/tx` new / close tab |
+| `excel.toml` | `tn` / `tp` next / previous sheet (Excel doesn't report where its sheet tabs are, so labels can't reach them) · `/tj` `/tk` the same, `/tn` new sheet |
+| `lazyvim.toml` | `fe` explorer · `ff` find files · `fg` / `fs` search in files · `bd` delete buffer (Normal mode) |
 
 LazyVim chords need Neovim to put "nvim" in the window title. Add this to your Neovim config (e.g. `lua/config/options.lua`):
 
@@ -104,9 +104,9 @@ vim.opt.title = true
 
 ## Hint labels
 
-Type `;` in chord mode (keep Space held): blue labels appear on the buttons, links, tabs and fields of the window in front. Type a label's letters (the list narrows as you type), release Space, and that element is clicked. `Backspace` past the `;` hides the labels.
+Type `;` in chord mode (keep Space held): blue labels appear on the buttons, links, tabs and fields of the window in front. Type a label's letters (the list narrows as you type): the last one clicks that element. `Backspace` past the `;` hides the labels.
 
-To click several things in a row, keep Space held: tap `Caps Lock` (or hold `Shift` on the label's last letter) to click and get fresh labels at once. A `Caps Lock` tap with nothing typed brings the labels back after a pick.
+Keep Space held to go on: the next letters are a new chord (`;aj;sk` clicks two things, `/msajjj` picks a pane and scrolls it), and a `Caps Lock` tap brings fresh labels at once. Holding `Shift` on a label's last letter clicks it and shows fresh labels too.
 
 - Works through Windows UI Automation, so it covers most apps (Explorer, Settings, Antigravity, Chrome, Office). Custom-drawn apps and games may show few or no labels.
 - In Chrome, Vimium's `f` is faster and more complete for web pages.
@@ -170,7 +170,7 @@ Panel and tray:
 - [ ] Switching Windows between light and dark mode changes the panel, the tray icon (⌘) and the tray menu to match.
 - [ ] Tray icon → "Open chords folder" opens the folder; "Start with Windows" toggles a check mark and survives a reboot; "Quit" exits.
 - [ ] Tray icon → "Check for updates" says the version is the latest, or offers the newer one; accepting installs it silently and chord starts again on its own.
-- [ ] Type `/` in chord mode: the last line lists `/d Desktop · /m Mouse · …` on the right, next to "N more"; typing `/w` hides it. `/th` and `/tl` move the tab in Chrome, Antigravity and Windows Terminal.
+- [ ] Type `/` in chord mode: the last line lists `/d Desktop · /m Mouse · …` on the right, next to "N more"; typing `/w` hides it. `/th` and `/tl` move the tab in Chrome, Antigravity and Windows Terminal; `/tj` `/tk` switch tabs, `/tn` opens one, `/tx` closes it.
 - [ ] With nothing typed, holding `j` scrolls smoothly until `j` is let go; releasing Space doesn't scroll once more. Holding the last letter of `/vk` keeps raising the volume. Typing `g` then `j` fast (rollover) still scrolls. Tapping `j j j k` scrolls down three times, then up once.
 - [ ] `/ms` labels the scroll areas (Chrome: page and side panels); picking one moves the pointer there and `j` scrolls it. In VS Code or Discord it labels clickable elements instead.
 - [ ] `/;` labels the taskbar buttons and tray icons; a label clicks it. `/'` right-clicks, e.g. chord's tray icon opens its menu.
@@ -185,10 +185,10 @@ Windows and mouse:
 - [ ] `/mc` clicks at the pointer, `/mj` scrolls down.
 
 Hints:
-- [ ] `;` in File Explorer shows labels on its buttons; typing one and releasing Space clicks it, and the pointer is back where it was.
+- [ ] `;` in File Explorer shows labels on its buttons; typing one clicks it before Space is let go, and the pointer is back where it was.
 - [ ] `'` on a file in File Explorer, and `/'` on a tray icon: the menu opens at the element, not at the old pointer spot.
 - [ ] Labels sit on the right elements at 125%/150% display scaling.
-- [ ] `;` + label + `Caps Lock` clicks it and shows fresh labels; another `Caps Lock` with nothing typed shows labels again.
+- [ ] `;` + label clicks it, then `Caps Lock` shows fresh labels; another `Caps Lock` with nothing typed shows labels again.
 
 Robustness:
 - [ ] After Win+L and unlocking, and after sleep, chords still work without restarting.
