@@ -1,0 +1,12 @@
+# Your own chords. Chord's defaults are built in and stay up to date with it; what you write in this
+# folder wins over them. A saved change works from the next chord on.
+# All defaults: https://github.com/ttncode/chord/tree/main/chords
+#
+# Remove the # in front of a line to use it:
+name = "My chords"
+# app = "chrome.exe"   # only in this app; use one file per app
+
+[chords]
+# "/y" = { name = "YouTube", shell = "start https://www.youtube.com" }
+# gg = { name = "Go to top", shortcut = "ctrl+home" }
+# "/r" = false         # turns a default off

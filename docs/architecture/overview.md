@@ -70,7 +70,7 @@ flowchart LR
 | Language and UI | Rust, raw Win32 via the `windows` crate; no web view | `Cargo.toml` |
 | Input capture | low-level keyboard hook; the callback only decides and hands off | `src/win.rs:756` |
 | Key logic | pure state machine with timestamps, unit-tested off Windows | `src/machine.rs:136` |
-| Configuration | TOML files re-read on every chord, no restart | `src/win.rs:604` |
+| Configuration | defaults built into the program (`chords/`), the user's TOML files on top, re-read on every chord, no restart | `src/win.rs:604` |
 | Clicking without a mouse | UI Automation scan + Vimium-style prefix-free labels | `src/uia.rs:56`, `src/hints.rs:162` |
 | Drawing | layered windows with per-pixel alpha (antialiased corners, shadows, fades) | `src/canvas.rs:158` |
 | Single instance | named mutex `Local\chord-ttncode-single-instance` | `src/win.rs:70` |

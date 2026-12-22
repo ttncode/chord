@@ -1,6 +1,7 @@
 //! Chord files: TOML text → validated chords, and chord lookup by app, window title and letters.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
 use crate::keys::{Combo, parse_shortcut};
 use crate::layout::{self, Layout};
@@ -66,6 +67,10 @@ pub struct ChordFile {
     /// Lowercase substring the window title must contain.
     pub title: Option<String>,
     pub chords: BTreeMap<String, Chord>,
+    /// Chords set to `false`: nothing runs for them where this file applies.
+    pub off: BTreeSet<String>,
+    /// Shipped inside the program: every file of the user's wins over it.
+    pub default: bool,
     /// Chords whose key has `( … )` regex parts, compiled; the chord itself is in `chords` under the same key.
     pub patterns: Vec<(String, regex::Regex)>,
     /// Chord prefix → group name (`"/w"` → `"Window"`), shown in the panel as a reminder.
@@ -106,9 +111,20 @@ pub fn parse_file(file: &str, text: &str) -> (Option<ChordFile>, Vec<String>) {
 
     let mut chords = BTreeMap::new();
     let mut patterns = Vec::new();
+    let mut off = BTreeSet::new();
     match table.get("chords") {
         Some(toml::Value::Table(entries)) => {
             for (key, value) in entries {
+                if value.as_bool() == Some(false) {
+                    match compile_pattern(key) {
+                        Ok(None) => {
+                            off.insert(key.clone());
+                        }
+                        Ok(Some(_)) => err(format!("chord '{key}': only a chord without ( ) can be false")),
+                        Err(msg) => err(format!("chord '{key}': {msg}")),
+                    }
+                    continue;
+                }
                 match parse_chord(key, value) {
                     Ok((chord, pattern)) => {
                         chords.insert(key.clone(), chord);
@@ -138,7 +154,7 @@ pub fn parse_file(file: &str, text: &str) -> (Option<ChordFile>, Vec<String>) {
         None => {}
     }
 
-    (Some(ChordFile { file: file.into(), name, app, title, chords, patterns, groups }), errors)
+    (Some(ChordFile { file: file.into(), name, app, title, chords, off, default: false, patterns, groups }), errors)
 }
 
 pub struct Resolved<'a> {
@@ -149,27 +165,41 @@ pub struct Resolved<'a> {
     pub shadowed: Vec<&'a str>,
 }
 
-/// Priority: app + title, app only, title only, global. Within a tier the first file by name wins.
+/// Priority: the user's files, then the defaults; within each app + title, app only, title only, global.
+/// Within a tier the first file by name wins.
 pub fn resolve<'a>(files: &'a [ChordFile], exe: &str, title: &str, chord: &str) -> Option<Resolved<'a>> {
     let (exe, title) = (exe.to_lowercase(), title.to_lowercase());
     let tier = |f: &ChordFile| tier(f, &exe, &title);
     // Within a tier an exact chord (kind 0) beats a pattern (kind 1).
-    let lookup = |f: &ChordFile| -> Option<(u8, Chord)> {
-        if let Some(found) = f.chords.get(chord) {
-            return Some((0, found.clone()));
+    let lookup = |f: &ChordFile| -> Option<(u8, Option<Chord>)> {
+        if f.off.contains(chord) {
+            return Some((0, None));
         }
-        f.patterns.iter().find_map(|(key, re)| Some((1, fill_chord(&f.chords[key], &re.captures(chord)?))))
+        if let Some(found) = f.chords.get(chord) {
+            return Some((0, Some(found.clone())));
+        }
+        f.patterns.iter().find_map(|(key, re)| Some((1, Some(fill_chord(&f.chords[key], &re.captures(chord)?)))))
+    };
+    // Labels and `repeat` chords start on their last letter, so a longer chord could never be typed.
+    let runs_at_once = |c: &Chord| c.repeat || matches!(c.action, Action::Hints(_));
+    let users_longer_chord = || {
+        let longer = |key: &String| key.len() > chord.len() && key.starts_with(chord);
+        files.iter().any(|f| !f.default && tier(f).is_some() && f.chords.keys().any(longer))
     };
     let mut hits: Vec<_> = files
         .iter()
         .filter_map(|f| {
             let (kind, found) = lookup(f)?;
-            Some(((tier(f)?, kind), f, found))
+            Some(((f.default, tier(f)?, kind), f, found))
         })
         .collect();
     hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.file.cmp(&b.1.file)));
     let mut hits = hits.into_iter();
-    let (best, file, chord) = hits.next()?;
+    let (best, file, found) = hits.next()?;
+    let chord = found?;
+    if file.default && runs_at_once(&chord) && users_longer_chord() {
+        return None;
+    }
     let shadowed = hits.filter(|h| h.0 == best).map(|h| h.1.file.as_str()).collect();
     Some(Resolved { file, chord, shadowed })
 }
@@ -190,7 +220,7 @@ fn tier(f: &ChordFile, exe: &str, title: &str) -> Option<u8> {
 pub fn available_groups(files: &[ChordFile], exe: &str, title: &str) -> Vec<(String, String)> {
     let (exe, title) = (exe.to_lowercase(), title.to_lowercase());
     let mut applying: Vec<_> = files.iter().filter_map(|f| Some((tier(f, &exe, &title)?, f))).collect();
-    applying.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.file.cmp(&b.1.file)));
+    applying.sort_by(|a, b| (a.1.default, a.0).cmp(&(b.1.default, b.0)).then_with(|| a.1.file.cmp(&b.1.file)));
     let mut groups = BTreeMap::new();
     for (_, f) in applying {
         for (key, name) in &f.groups {
@@ -202,7 +232,7 @@ pub fn available_groups(files: &[ChordFile], exe: &str, title: &str) -> Vec<(Str
 
 /// Every chord usable in this window as `(chord, chord name)`, sorted by chord; each chord's winner per `resolve`.
 pub fn available(files: &[ChordFile], exe: &str, title: &str) -> Vec<(String, String)> {
-    let keys: std::collections::BTreeSet<&String> = files.iter().flat_map(|f| f.chords.keys()).collect();
+    let keys: BTreeSet<&String> = files.iter().flat_map(|f| f.chords.keys()).collect();
     keys.into_iter()
         .filter_map(|key| resolve(files, exe, title, key).map(|r| (key.clone(), r.chord.name.clone())))
         .collect()
@@ -246,8 +276,8 @@ pub fn hint_prefix(files: &[ChordFile], exe: &str, title: &str, chord: &str) -> 
     })
 }
 
-/// The starter chord files, built into the program so an installed copy can create them.
-pub const STARTERS: [(&str, &str); 5] = [
+/// The default chord files, built into the program so an update brings new chords.
+const DEFAULTS: [(&str, &str); 5] = [
     ("global.toml", include_str!("../chords/global.toml")),
     ("antigravity.toml", include_str!("../chords/antigravity.toml")),
     ("windows-terminal.toml", include_str!("../chords/windows-terminal.toml")),
@@ -271,21 +301,33 @@ pub fn default_dir(local: &std::path::Path, per_user: Option<std::path::PathBuf>
     }
 }
 
-/// Creates `dir` with the starter files when it doesn't exist yet. An existing folder is never
-/// touched, so deleted or edited starters stay that way.
-pub fn create_with_starters(dir: &std::path::Path) -> std::io::Result<()> {
+/// The parsed default files, for `resolve` to fall back on.
+fn defaults() -> Vec<ChordFile> {
+    static FILES: LazyLock<Vec<ChordFile>> = LazyLock::new(|| {
+        let parse = |(name, text): (&str, &str)| parse_file(&format!("default {name}"), text).0;
+        DEFAULTS.into_iter().filter_map(parse).map(|f| ChordFile { default: true, ..f }).collect()
+    });
+    FILES.clone()
+}
+
+/// Creates `dir` with an example file when it doesn't exist yet. An existing folder is never touched.
+pub fn create_with_example(dir: &std::path::Path) -> std::io::Result<()> {
     if dir.exists() {
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    for (name, text) in STARTERS {
-        std::fs::write(dir.join(name), text)?;
-    }
-    Ok(())
+    std::fs::write(dir.join("my-chords.toml"), include_str!("../assets/my-chords.toml"))
+}
+
+/// The user's chord files in `dir` and the defaults behind them, with the errors in the user's files.
+pub fn load(dir: &std::path::Path) -> (Vec<ChordFile>, Vec<String>) {
+    let (mut files, errors) = load_dir(dir);
+    files.extend(defaults());
+    (files, errors)
 }
 
 /// Every `*.toml` directly in `dir`, sorted by file name. A missing directory is an error, not a panic.
-pub fn load_dir(dir: &std::path::Path) -> (Vec<ChordFile>, Vec<String>) {
+fn load_dir(dir: &std::path::Path) -> (Vec<ChordFile>, Vec<String>) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(e) => return (vec![], vec![format!("{}: {e}", dir.display())]),
@@ -825,23 +867,23 @@ mod tests {
     }
 
     #[test]
-    fn starters_are_written_once_into_a_new_folder() {
-        let dir = std::env::temp_dir().join(format!("chord-test-starters-{}", std::process::id())).join("chords");
-        create_with_starters(&dir).unwrap();
-        let (files, errors) = load_dir(&dir);
-        assert_eq!((files.len(), errors.len()), (STARTERS.len(), 0));
-        std::fs::remove_file(dir.join("lazyvim.toml")).unwrap();
-        create_with_starters(&dir).unwrap();
-        assert!(!dir.join("lazyvim.toml").exists(), "an existing folder must not be refilled");
+    fn an_example_is_written_once_into_a_new_folder() {
+        let dir = std::env::temp_dir().join(format!("chord-test-example-{}", std::process::id())).join("chords");
+        create_with_example(&dir).unwrap();
+        let (files, errors) = load(&dir);
+        assert_eq!((files.len(), errors), (1 + DEFAULTS.len(), vec![]));
+        std::fs::remove_file(dir.join("my-chords.toml")).unwrap();
+        create_with_example(&dir).unwrap();
+        assert!(!dir.join("my-chords.toml").exists(), "an existing folder must not be refilled");
         std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
-    fn starter_files_have_no_errors() {
+    fn default_files_have_no_errors() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/chords"));
         let (files, errors) = load_dir(dir);
         assert_eq!(errors, Vec::<String>::new());
-        assert_eq!(files.len(), STARTERS.len());
+        assert_eq!(files.len(), DEFAULTS.len());
         let gd = resolve(&files, "antigravity ide.exe", "", "gd").unwrap();
         assert_eq!(gd.chord.action, Action::Shortcut(parse_shortcut("f12").unwrap()));
         let next_sheet = resolve(&files, "excel.exe", "", "tn").unwrap();
@@ -855,6 +897,72 @@ mod tests {
         }
         for exe in ["", "explorer.exe", "chrome.exe", "mstsc.exe.bak"] {
             assert!(!remote_client(exe), "{exe}");
+        }
+    }
+
+    fn with_defaults(user: &[&str]) -> Vec<ChordFile> {
+        let mut files: Vec<ChordFile> = user.iter().map(|text| ok(text)).collect();
+        files.extend(defaults());
+        files
+    }
+
+    fn name_of(files: &[ChordFile], exe: &str, chord: &str) -> Option<String> {
+        resolve(files, exe, "", chord).map(|r| r.chord.name)
+    }
+
+    #[test]
+    fn a_default_chord_works_when_the_users_files_lack_it() {
+        let files = with_defaults(&["name = 'Mine'\n[chords]\ngg = { name = 'Mine', shortcut = 'f1' }"]);
+        assert_eq!(name_of(&files, "chrome.exe", "/tj").as_deref(), Some("Tab: next"));
+        assert_eq!(name_of(&files, "excel.exe", "/tj").as_deref(), Some("Next sheet"));
+        assert_eq!(name_of(&files, "chrome.exe", "gg").as_deref(), Some("Mine"));
+    }
+
+    #[test]
+    fn a_users_chord_beats_every_default_even_an_apps_own() {
+        let files = with_defaults(&["name = 'Mine'\n[chords]\n'/tn' = { name = 'Mine', shortcut = 'f1' }"]);
+        let found = resolve(&files, "windowsterminal.exe", "", "/tn").unwrap();
+        assert_eq!((found.chord.name.as_str(), found.shadowed.len()), ("Mine", 0));
+        assert_eq!(available(&files, "windowsterminal.exe", "").iter().find(|(c, _)| c == "/tn").unwrap().1, "Mine");
+    }
+
+    #[test]
+    fn false_turns_a_default_off() {
+        let everywhere = with_defaults(&["name = 'Mine'\n[chords]\n'/tx' = false"]);
+        assert_eq!(name_of(&everywhere, "chrome.exe", "/tx"), None);
+        assert_eq!(name_of(&everywhere, "windowsterminal.exe", "/tx"), None);
+        assert!(!available(&everywhere, "chrome.exe", "").iter().any(|(c, _)| c == "/tx"));
+
+        let in_excel = with_defaults(&["name = 'Mine'\napp = 'excel.exe'\n[chords]\n'/tx' = false"]);
+        assert_eq!(name_of(&in_excel, "excel.exe", "/tx"), None);
+        assert_eq!(name_of(&in_excel, "chrome.exe", "/tx").as_deref(), Some("Tab: close"));
+    }
+
+    #[test]
+    fn false_needs_a_plain_chord() {
+        let (_, errors) = parse_file("x.toml", "name = 'Mine'\n[chords]\n'g(a)' = false\n'É' = false");
+        assert_eq!(errors.len(), 2, "{errors:?}");
+    }
+
+    #[test]
+    fn a_default_that_runs_at_once_gives_way_to_a_users_longer_chord() {
+        // `j` scrolls and `]` shows labels on the first letter: `jk` and `]d` could never be typed.
+        let files = with_defaults(&["name = 'Mine'\n[chords]\njk = { name = 'Mine', shortcut = 'f1' }\n']d' = { name = 'Mine', shortcut = 'f1' }"]);
+        assert_eq!(name_of(&files, "chrome.exe", "j"), None);
+        assert_eq!(hint_prefix(&files, "chrome.exe", "", "]d"), None);
+        assert_eq!(name_of(&files, "chrome.exe", "k").as_deref(), Some("Scroll up (hold)"));
+        // `/t` runs only when Space is let go, so longer chords don't hide it.
+        let files = with_defaults(&["name = 'Mine'\n[chords]\n'/tz' = { name = 'Mine', shortcut = 'f1' }"]);
+        assert_eq!(name_of(&files, "chrome.exe", "/t").as_deref(), Some("Windows Terminal"));
+    }
+
+    #[test]
+    fn a_full_copy_of_the_defaults_resolves_as_it_did_without_them() {
+        let (copy, _) = load_dir(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/chords")));
+        let mut both = copy.clone();
+        both.extend(defaults());
+        for (exe, title) in [("chrome.exe", ""), ("windowsterminal.exe", ""), ("windowsterminal.exe", "nvim"), ("excel.exe", ""), ("antigravity ide.exe", "")] {
+            assert_eq!(available(&both, exe, title), available(&copy, exe, title), "{exe} {title}");
         }
     }
 }

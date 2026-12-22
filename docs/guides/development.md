@@ -7,7 +7,7 @@ Commands: see [AGENTS.md](../../AGENTS.md#commands).
 1. Add the variant to `Action` and its TOML field to the parser in `src/config.rs`, with a parse test there.
 2. If it needs new key names, add them to `main_key` in `src/keys.rs`, with a test.
 3. Run it in `run_action` in `src/win.rs`.
-4. Document the field in the README's action table and, if useful, add a starter chord in `chords/`. `starter_files_have_no_errors` checks the starter files parse.
+4. Document the field in the README's action table and, if useful, add a default chord in `chords/`. `default_files_have_no_errors` checks the default files parse.
 
 ## Debugging
 
@@ -26,4 +26,4 @@ Commands: see [AGENTS.md](../../AGENTS.md#commands).
 | Never `println!`: use `say!`, which ignores a missing console | `src/main.rs` |
 | Never block in the hook callback | `src/win.rs:756` |
 | UI Automation runs on the main thread (COM MTA); GDI and windows on the GUI thread only | `src/uia.rs:56`, `src/panel.rs:103` |
-| Starter chords must parse: a test loads every file in `chords/` | `src/config.rs` `starter_files_have_no_errors` |
+| Default chords are built into the program and must parse: a test loads every file in `chords/` | `src/config.rs` `default_files_have_no_errors` |

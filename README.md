@@ -18,11 +18,11 @@ Inspired by [KeyChord/Chord](https://github.com/KeyChord/Chord) for macOS. This 
 
 1. Download `chord-setup-<version>.exe` from [Releases](https://github.com/ttncode/chord/releases/latest) and run it. It installs for your user only (no admin prompt) into `%LOCALAPPDATA%\Programs\chord`.
 2. Keep **Start chord when I sign in to Windows** ticked, and finish with **Launch chord now**. A ⌘ icon appears in the notification area of the taskbar; there is no window.
-3. Your chord files live in `%APPDATA%\chord\chords`. The first start creates them from the starter set; tray icon → **Open chords folder** opens them.
+3. The [default chords](#default-chords) are built in. Your own go in `%APPDATA%\chord\chords`: the first start puts an example file there; tray icon → **Open chords folder** opens it.
 
 Windows may show a SmartScreen warning, because the installer isn't signed: choose **More info → Run anyway**.
 
-Quit with `Ctrl + Space + Esc` or the tray menu. Only one copy runs at a time. Installing a newer version closes the running one and keeps your chord files; tray icon → **Check for updates** downloads and installs the newest release for you. Uninstall from **Settings → Apps**; your chord files stay in `%APPDATA%\chord`.
+Quit with `Ctrl + Space + Esc` or the tray menu. Only one copy runs at a time. Installing a newer version closes the running one, keeps your chord files and brings its new default chords; tray icon → **Check for updates** downloads and installs the newest release for you. Uninstall from **Settings → Apps**; your chord files stay in `%APPDATA%\chord`.
 
 **Portable:** `chord-v<version>-windows-x64.zip` holds `chord.exe` and a `chords` folder. Unzip it anywhere and run `chord.exe`; a `chords` folder in the folder it starts from wins over `%APPDATA%\chord\chords`.
 
@@ -47,7 +47,7 @@ Caps Lock alone still toggles Caps Lock. Space alone still types a space.
 
 ## Chord files
 
-Every `*.toml` file in the chords folder (see [Install](#install)) is loaded. Files are read again each time a chord fires, so a saved change applies to the next chord, without restarting.
+Every `*.toml` file in the chords folder (see [Install](#install)) is loaded on top of the default chords. A chord in your files wins over a default with the same keys, in every app; `"/tx" = false` turns a default off (in a file with `app`, only in that app). A default that acts on its last letter (labels, `repeat`) also gives way when a longer chord of yours starts with it. Files are read again each time a chord fires, so a saved change applies to the next chord, without restarting.
 
 ```toml
 name = "Antigravity"
@@ -86,7 +86,9 @@ Chord letters: `a`–`z`, `0`–`9` and `` ; = , - . / [ ] ' ``. Start global ch
 
 **Mistakes** in a file are printed at startup and with each chord: a bad chord is skipped, a file that isn't valid TOML is skipped, everything else keeps working.
 
-## Starter chords
+## Default chords
+
+Built into `chord.exe` from the files in [`chords/`](chords), so an update brings new ones.
 
 | File | Chords |
 |---|---|
@@ -162,6 +164,7 @@ Install:
 - [ ] The installer runs without an admin prompt, adds "chord" to the Start menu, and "Launch chord now" starts it with no window.
 - [ ] With "Start chord when I sign in" ticked, chord is running after a sign-out and sign-in.
 - [ ] Running the installer again while chord runs closes it, installs, and keeps the files in `%APPDATA%\chord\chords`.
+- [ ] Updating with an older, full `chords` folder in place: its chords still work, and defaults it lacks work too.
 - [ ] Uninstalling from Settings → Apps removes the program and the startup entry; `%APPDATA%\chord` stays.
 - [ ] `cargo run --release` in a terminal still prints each chord there.
 

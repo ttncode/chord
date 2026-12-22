@@ -12,7 +12,7 @@ Keyboard chords for Windows: hold Caps Lock + Space, type letters, release Space
 
 | Task | Command | Evidence |
 | --- | --- | --- |
-| Test (all) | `cargo test` | executed: 148 tests pass |
+| Test (all) | `cargo test` | executed: 154 tests pass |
 | Test (single) | `cargo test <name>`, e.g. `cargo test hint_prefix` | executed |
 | Check the Windows build from Linux/WSL | `cargo check --target x86_64-pc-windows-gnu` | executed |
 | Run | `cargo run --release` | executed on Windows by the maintainer |
@@ -28,7 +28,7 @@ Three threads: the **hook thread** runs the low-level keyboard hook and the pure
 | Module | Holds | Tested on any OS |
 | --- | --- | --- |
 | `machine.rs` | key state machine: chord mode, buffer, Caps/Space/Shift rules, lost-release recovery | yes |
-| `config.rs` | chord file parsing, regex chords, which file wins | yes |
+| `config.rs` | chord file parsing, regex chords, built-in defaults (`chords/`), which file wins | yes |
 | `keys.rs` | shortcut text → virtual-key combos | yes |
 | `hints.rs` | label strings, which elements get a label | yes |
 | `style.rs` | colours, sizes, easing (pure) | yes |

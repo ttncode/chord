@@ -72,7 +72,7 @@ fn main() {
         let chords_dir = args.chords_dir.unwrap_or_else(|| {
             let per_user = std::env::var_os("APPDATA").map(|d| std::path::Path::new(&d).join("chord").join("chords"));
             let dir = config::default_dir(std::path::Path::new("chords"), per_user);
-            if let Err(e) = config::create_with_starters(&dir) {
+            if let Err(e) = config::create_with_example(&dir) {
                 win::message(&format!("chord could not create its chord files in {}: {e}", dir.display()));
             }
             dir

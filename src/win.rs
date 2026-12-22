@@ -123,7 +123,7 @@ struct Session {
 impl Session {
     fn start(dir: &Path) -> Self {
         let (exe, title) = foreground();
-        let (files, _) = config::load_dir(dir);
+        let (files, _) = config::load(dir);
         let chords = config::available(&files, &exe, &title);
         let groups = config::available_groups(&files, &exe, &title);
         Self { chords, groups, files, app: exe, title }
@@ -397,7 +397,7 @@ pub fn run(chords_dir: PathBuf) {
     // If chord was killed (or crashed) while Caps Lock was held, the keyboard left the light flipped.
     resync_caps_light();
     say!("chord running. Chord files: {}", chords_dir.display());
-    let (files, errors) = config::load_dir(&chords_dir);
+    let (files, errors) = config::load(&chords_dir);
     for f in &files {
         say!("  loaded {} \"{}\" ({} chords)", f.file, f.name, f.chords.len());
     }
@@ -727,7 +727,7 @@ fn print_errors(errors: &[String]) {
 // shortcut: files are re-read when chord mode starts and on every fire; cache and watch them if that ever shows up as lag.
 fn fire(dir: &Path, chord: &str) {
     let (exe, title) = foreground();
-    let (files, errors) = config::load_dir(dir);
+    let (files, errors) = config::load(dir);
     let Some(found) = config::resolve(&files, &exe, &title, chord) else {
         say!("  -> no chord '{chord}' for {exe} \"{title}\"");
         print_errors(&errors);

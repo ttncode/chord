@@ -46,7 +46,10 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item "target\installer\chord-setup-$env:VERSION.exe" dist\
           $portable = "dist\chord-v$env:VERSION-windows-x64.zip"
-          Compress-Archive -Path target\release\chord.exe, chords, README.md, LICENSE, CHANGELOG.md -DestinationPath $portable
+          # Only the example: a copy of the defaults here would hide the ones a newer chord.exe brings.
+          New-Item -ItemType Directory portable\chords | Out-Null
+          Copy-Item assets\my-chords.toml portable\chords\
+          Compress-Archive -Path target\release\chord.exe, portable\chords, README.md, LICENSE, CHANGELOG.md -DestinationPath $portable
           Get-ChildItem dist | ForEach-Object {
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Set-Content dist\SHA256SUMS.txt
