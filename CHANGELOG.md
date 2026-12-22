@@ -2,17 +2,18 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.8.0] - 2026-12-23
 
 ### Added
 
 - Tab chords: `/tj` `/tk` next / previous tab (tap again to keep going), `/tn` new, `/tx` close, in Chrome, Firefox, Antigravity and Windows Terminal; in Excel `/tj` `/tk` `/tn` work on sheets. `/wx` closes a window like `/wq`, so `x` closes in `/w`, `/t` and `/d` alike.
 - `ff` finds files and `fs` searches in them in both Antigravity and LazyVim. The older `gf` and `fg` still work.
-
-These are in the starter files; an existing chords folder is never changed, so copy the lines you want.
+- `"/tx" = false` in a chord file turns a default chord off; in a file with `app`, only in that app.
 
 ### Changed
 
+- The default chords are built into chord, so an update brings new ones at once: nothing to copy into your chords folder any more. A chord in your files still wins over a default with the same keys. A default you deleted from your files works again after this update; set it to `false` to turn it off.
+- A new install starts with one example file, `my-chords.toml`, instead of a copy of every default, and so does the portable zip.
 - A label is clicked as soon as its last letter is typed, without letting go of Space. The next letters start a new chord: `;aj;sk` clicks two elements, `/msajjj` picks a pane and scrolls it.
 - Labels appear sooner: chord walks the window once instead of twice (a long Wikipedia page: 1.2 s → 0.7 s, Explorer: 0.7 s → 0.5 s) and labels no longer fade in.
 - The first `j` `k` `h` `l` scrolls almost at once when the pointer is already on something that scrolls: chord asks about that spot (about 10 ms) instead of scanning the whole window (60 to 530 ms).
@@ -20,7 +21,6 @@ These are in the starter files; an existing chords folder is never changed, so c
 ### Fixed
 
 - `Caps Lock` or `Shift` picks on labels shown by an earlier `Caps Lock` tap click the label instead of looking for a chord with its letters.
-
 - Issue and pull request titles on GitHub get their own labels, so they can be opened. The title link lies inside a focusable list row and counted as a part of it, and a click on the row's own label landed between the title and the author.
 - Labels in Chrome's ⋮ menu for New window, Incognito, zoom, Settings and Help. They share a menu row, and only the row got a label.
 - With a menu open (a bookmark folder, Notepad++'s menus), what lies hidden under it no longer gets labels, or takes them from the menu's entries.
