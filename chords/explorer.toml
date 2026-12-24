@@ -3,4 +3,4 @@ app = "explorer.exe"
 
 [chords]
 # `;` and a file's label selects the file first: `;abcp` in one hold.
-cp = { name = "Copy the file's path", copy = "path" }
+cp = { name = "Copy full path of selected files", copy = "path" }

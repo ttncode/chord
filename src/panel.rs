@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -71,8 +71,6 @@ static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
 static HINTS: Mutex<(RECT, Vec<(POINT, String)>, String)> =
     Mutex::new((RECT { left: 0, top: 0, right: 0, bottom: 0 }, Vec::new(), String::new()));
 static VIEW: Mutex<View> = Mutex::new(View { app: String::new(), typed: String::new(), rows: Vec::new(), groups: Vec::new(), search: false, selected: None });
-/// The list was asked for (`//`) in this hold; otherwise the pill shows.
-static LISTS: AtomicBool = AtomicBool::new(false);
 static CHORDS_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Explorer broadcasts this after it restarts; tray icons must be added again.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -162,16 +160,6 @@ pub fn start(chords_dir: PathBuf) {
 pub fn show(view: View) {
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = view;
     post(WM_PANEL, PANEL_SHOW);
-}
-
-/// Shows the list instead of the pill until chord mode starts again.
-pub fn list_once(on: bool) {
-    LISTS.store(on, Ordering::Relaxed);
-}
-
-/// A `repeat` chord runs while Space stays held: the list makes way for the app, the pill stays.
-pub fn show_running(view: View) {
-    if LISTS.load(Ordering::Relaxed) { hide() } else { show(view) }
 }
 
 /// Hides the panel at once and waits until it's gone (before a hint scan, so it doesn't cover targets).
@@ -280,7 +268,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match wparam.0 {
                 PANEL_SHOW => {
                     let search = VIEW.lock().unwrap_or_else(|e| e.into_inner()).search;
-                    if let Some((canvas, at)) = if LISTS.load(Ordering::Relaxed) || search { render_panel() } else { render_pill() } {
+                    if let Some((canvas, at)) = if search { render_panel() } else { render_pill() } {
                         layer_show(hwnd, canvas, at, style::APPEAR_MS, style::APPEAR_DROP);
                     }
                 }
@@ -503,7 +491,7 @@ fn work_area() -> (HMONITOR, RECT) {
     (monitor, info.rcWork)
 }
 
-/// The status shown until `//` asks for the list: the typed keys and what they run, or the app in front.
+/// The status shown while a chord is typed: the typed keys and what they run, or the app in front.
 /// At the bottom centre, away from the tabs, address bars and menus at the top.
 fn render_pill() -> Option<(Canvas, POINT)> {
     let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -546,8 +534,8 @@ fn render_pill() -> Option<(Canvas, POINT)> {
     Some((canvas, POINT { x: left - margin, y: top - margin }))
 }
 
-/// Spotlight layout, centred near the top of the monitor the user is working on: the typed letters
-/// large in a header, then one row per chord with its keys in a keycap and the typed part in accent.
+/// Spotlight layout, centred near the top of the monitor the user is working on: the search text
+/// large in a header, then one row per chord with its keys in a keycap.
 fn render_panel() -> Option<(Canvas, POINT)> {
     let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let colors = palette();
@@ -590,8 +578,7 @@ fn render_panel() -> Option<(Canvas, POINT)> {
     canvas.text(RECT { right: head.left + icon_width, ..head }, "\u{2318}", symbol, colors.secondary, DT_LEFT | DT_VCENTER);
     let query_area = RECT { left: head.left + icon_width, right: head.left + (head.right - head.left) * 2 / 3, ..head };
     if view.typed.is_empty() {
-        let hint = if view.search { "Search chords" } else { "Type a chord" };
-        canvas.text(query_area, hint, query, colors.secondary, DT_LEFT | DT_VCENTER);
+        canvas.text(query_area, "Search by description or keys", query, colors.secondary, DT_LEFT | DT_VCENTER);
     } else {
         canvas.text(query_area, &view.typed, query, colors.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
     }
@@ -609,14 +596,11 @@ fn render_panel() -> Option<(Canvas, POINT)> {
             let band = RECT { left: inner.left + s(6), right: inner.right - s(6), ..cell };
             canvas.round_rect(band, s(style::KEYCAP_RADIUS), mix(colors.background, colors.accent, 0.25));
         }
-        let typed = if view.search { 0 } else { common_prefix(chord, &view.typed) };
         let chord_width = canvas.measure(chord, mono) + 2 * key_pad;
         let cap = RECT { left: cell.left, top: cell.top + s(4), right: cell.left + chord_width, bottom: cell.bottom - s(4) };
         canvas.round_rect(cap, s(style::KEYCAP_RADIUS), colors.keycap);
-        let typed_width = canvas.measure(&chord[..typed], mono);
         let keys = RECT { left: cap.left + key_pad, ..cap };
-        canvas.text(keys, &chord[..typed], mono, colors.accent, DT_LEFT | DT_VCENTER);
-        canvas.text(RECT { left: keys.left + typed_width, ..keys }, &chord[typed..], mono, colors.text, DT_LEFT | DT_VCENTER);
+        canvas.text(keys, chord, mono, colors.text, DT_LEFT | DT_VCENTER);
         let label = RECT { left: cell.left + key_width + s(12), ..cell };
         canvas.text(label, name, body, colors.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
         y += row;
@@ -625,8 +609,7 @@ fn render_panel() -> Option<(Canvas, POINT)> {
     let note = if more > 0 {
         Some((format!("{more} more"), small))
     } else if rows.is_empty() {
-        let text = if view.search { "No chord matches" } else { "No chord starts with these keys" };
-        Some((text.to_string(), body))
+        Some(("No chord matches".to_string(), body))
     } else {
         None
     };
@@ -643,11 +626,6 @@ fn render_panel() -> Option<(Canvas, POINT)> {
 
     let at = POINT { x: work.left + (work.right - work.left - width) / 2 - margin, y: top - margin };
     Some((canvas, at))
-}
-
-/// Byte length of the longest common prefix of `a` and `b` (chords are ASCII, but stay safe).
-fn common_prefix(a: &str, b: &str) -> usize {
-    a.char_indices().zip(b.chars()).take_while(|((_, x), y)| x == y).last().map_or(0, |((i, c), _)| i + c.len_utf8())
 }
 
 /// The size each label in `labels` is drawn at over `area`, as `render_hints` draws it.

@@ -16,103 +16,103 @@ name = "Global"
 [chords]
 # Labels files (File Explorer, Antigravity) and links; released without a label in File
 # Explorer, these copy the selected files. The label starts at once, so no app can use a longer chord.
-cpa = { name = "Copy: full path or link (labels)", hints = "copy-path" }
-cpr = { name = "Copy: path in the project or site (labels)", hints = "copy-relative-path" }
-cpf = { name = "Copy: file name (labels)", hints = "copy-name" }
+cpa = { name = "Copy full path or link (labels)", hints = "copy-path" }
+cpr = { name = "Copy relative path (labels)", hints = "copy-relative-path" }
+cpf = { name = "Copy file name (labels)", hints = "copy-name" }
 
 # Apps
-"/a" = { name = "Antigravity", focus = "antigravity ide.exe", launch = 'start "" "%LOCALAPPDATA%\Programs\Antigravity IDE\Antigravity IDE.exe"' }
-"/t" = { name = "Windows Terminal", focus = "windowsterminal.exe", launch = "wt" }
-"/c" = { name = "Chrome", focus = "chrome.exe", launch = "start chrome" }
-"/f" = { name = "Firefox", focus = "firefox.exe", launch = "start firefox" }
-"/p" = { name = "Postman", focus = "postman.exe", launch = 'start "" "%LOCALAPPDATA%\Postman\Postman.exe"' }
-"/b" = { name = "Bruno", focus = "bruno.exe", launch = 'start "" "%LOCALAPPDATA%\Programs\Bruno\Bruno.exe"' }
-"/dbx" = { name = "DBX (database)", focus = "dbx.exe", launch = 'start "" "%LOCALAPPDATA%\DBX\dbx.exe"' }
-"/m" = { name = "Mattermost", focus = "mattermost.exe", launch = 'start "" "%ProgramFiles%\mattermost-desktop\Mattermost.exe"' }
-"/o" = { name = "Outlook", focus = "outlook.exe", launch = "start outlook" }
-"/g" = { name = "Everything (find files)", focus = "everything.exe", launch = 'start "" "%ProgramFiles(x86)%\Everything\Everything.exe"' }
-"/=" = { name = "Notepad++", focus = "notepad++.exe", launch = "start notepad++" }
-"/x" = { name = "Excel", focus = "excel.exe", launch = "start excel" }
-"/w" = { name = "Word", focus = "winword.exe", launch = "start winword" }
-"/n" = { name = "Notelet", focus = "notelet.exe", launch = 'start "" "%LOCALAPPDATA%\Notelet\notelet.exe"' }
-"/ft" = { name = "Boost Focus Timer", focus = "boost-focus-timer.exe", launch = 'start "" "%LOCALAPPDATA%\Boost Focus Timer\boost-focus-timer.exe"' }
-"/e" = { name = "File Explorer (new window)", shortcut = "win+e" }
-"/ed" = { name = "File Explorer: Downloads", shell = "explorer shell:Downloads" }
+"/a" = { name = "Open Antigravity (code editor)", focus = "antigravity ide.exe", launch = 'start "" "%LOCALAPPDATA%\Programs\Antigravity IDE\Antigravity IDE.exe"' }
+"/t" = { name = "Open Windows Terminal", focus = "windowsterminal.exe", launch = "wt" }
+"/c" = { name = "Open Chrome (browser)", focus = "chrome.exe", launch = "start chrome" }
+"/f" = { name = "Open Firefox (browser)", focus = "firefox.exe", launch = "start firefox" }
+"/p" = { name = "Open Postman (API client)", focus = "postman.exe", launch = 'start "" "%LOCALAPPDATA%\Postman\Postman.exe"' }
+"/b" = { name = "Open Bruno (API client)", focus = "bruno.exe", launch = 'start "" "%LOCALAPPDATA%\Programs\Bruno\Bruno.exe"' }
+"/dbx" = { name = "Open DBX (database)", focus = "dbx.exe", launch = 'start "" "%LOCALAPPDATA%\DBX\dbx.exe"' }
+"/m" = { name = "Open Mattermost (chat)", focus = "mattermost.exe", launch = 'start "" "%ProgramFiles%\mattermost-desktop\Mattermost.exe"' }
+"/o" = { name = "Open Outlook (email)", focus = "outlook.exe", launch = "start outlook" }
+"/g" = { name = "Open Everything (find files)", focus = "everything.exe", launch = 'start "" "%ProgramFiles(x86)%\Everything\Everything.exe"' }
+"/=" = { name = "Open Notepad++ (text editor)", focus = "notepad++.exe", launch = "start notepad++" }
+"/x" = { name = "Open Excel (spreadsheet)", focus = "excel.exe", launch = "start excel" }
+"/w" = { name = "Open Word (document)", focus = "winword.exe", launch = "start winword" }
+"/n" = { name = "Open Notelet", focus = "notelet.exe", launch = 'start "" "%LOCALAPPDATA%\Notelet\notelet.exe"' }
+"/ft" = { name = "Open Boost Focus Timer", focus = "boost-focus-timer.exe", launch = 'start "" "%LOCALAPPDATA%\Boost Focus Timer\boost-focus-timer.exe"' }
+"/e" = { name = "Open new File Explorer window", shortcut = "win+e" }
+"/ed" = { name = "Open Downloads folder", shell = "explorer shell:Downloads" }
 
 # Window layout on the monitor the window is on. Tap the last letter again for the next size
 # (/wh h h: left 1/2, 2/3, 1/3), or another letter to switch layout (/wh l: right half).
-"/wh" = { name = "Window: left (again: 2/3, 1/3)", window = "left", repeat = true }
-"/wl" = { name = "Window: right (again: 2/3, 1/3)", window = "right", repeat = true }
-"/wk" = { name = "Window: top (again: 2/3, 1/3)", window = "top", repeat = true }
-"/wj" = { name = "Window: bottom (again: 2/3, 1/3)", window = "bottom", repeat = true }
-"/wf" = { name = "Window: maximize / restore", window = "maximize", repeat = true }
-"/wc" = { name = "Window: center", window = "center", repeat = true }
-"/wp" = { name = "Window: padded focus", window = "padded", repeat = true }
-"/wu" = { name = "Window: top-left quarter", window = "top-left", repeat = true }
-"/wi" = { name = "Window: top-right quarter", window = "top-right", repeat = true }
-"/wm" = { name = "Window: bottom-left quarter", window = "bottom-left", repeat = true }
-"/w," = { name = "Window: bottom-right quarter", window = "bottom-right", repeat = true }
-"/w1" = { name = "Window: left third", window = "left-third", repeat = true }
-"/w2" = { name = "Window: middle third", window = "middle-third", repeat = true }
-"/w3" = { name = "Window: right third", window = "right-third", repeat = true }
-"/w4" = { name = "Window: left quarter column", window = "narrow-left", repeat = true }
-"/w5" = { name = "Window: center half column", window = "wide-center", repeat = true }
-"/w6" = { name = "Window: right quarter column", window = "narrow-right", repeat = true }
-"/w[" = { name = "Window: left master (again: 1/4 middle, 1/4 right)", window = "left-master", repeat = true }
-"/w]" = { name = "Window: right master (again: 1/4 middle, 1/4 left)", window = "right-master", repeat = true }
-"/wn" = { name = "Window: restore / minimize", shortcut = "win+down", repeat = true }
-"/wq" = { name = "Window: close", shortcut = "alt+f4" }
-"/wx" = { name = "Window: close", shortcut = "alt+f4" }
-"/wg" = { name = "Window: move with arrows", window = "move" }
+"/wh" = { name = "Snap window left (again: 2/3, 1/3)", window = "left", repeat = true }
+"/wl" = { name = "Snap window right (again: 2/3, 1/3)", window = "right", repeat = true }
+"/wk" = { name = "Snap window to top (again: 2/3, 1/3)", window = "top", repeat = true }
+"/wj" = { name = "Snap window to bottom (again: 2/3, 1/3)", window = "bottom", repeat = true }
+"/wf" = { name = "Maximize or restore window", window = "maximize", repeat = true }
+"/wc" = { name = "Center window", window = "center", repeat = true }
+"/wp" = { name = "Fill screen with window, leaving margins", window = "padded", repeat = true }
+"/wu" = { name = "Snap window to top-left quarter", window = "top-left", repeat = true }
+"/wi" = { name = "Snap window to top-right quarter", window = "top-right", repeat = true }
+"/wm" = { name = "Snap window to bottom-left quarter", window = "bottom-left", repeat = true }
+"/w," = { name = "Snap window to bottom-right quarter", window = "bottom-right", repeat = true }
+"/w1" = { name = "Snap window to left third", window = "left-third", repeat = true }
+"/w2" = { name = "Snap window to middle third", window = "middle-third", repeat = true }
+"/w3" = { name = "Snap window to right third", window = "right-third", repeat = true }
+"/w4" = { name = "Snap window to left quarter, full height", window = "narrow-left", repeat = true }
+"/w5" = { name = "Snap window to center half, full height", window = "wide-center", repeat = true }
+"/w6" = { name = "Snap window to right quarter, full height", window = "narrow-right", repeat = true }
+"/w[" = { name = "Snap window left (again: 1/4 middle, 1/4 right)", window = "left-master", repeat = true }
+"/w]" = { name = "Snap window right (again: 1/4 middle, 1/4 left)", window = "right-master", repeat = true }
+"/wn" = { name = "Restore or minimize window", shortcut = "win+down", repeat = true }
+"/wq" = { name = "Close window", shortcut = "alt+f4" }
+"/wx" = { name = "Close window", shortcut = "alt+f4" }
+"/wg" = { name = "Move window with arrow keys", window = "move" }
 
 # Virtual desktops
 # Win+Ctrl+Left/Right switch desktops; these take the window in front along (tap again to keep going).
-"/dh" = { name = "Desktop: move window to previous", window = "previous-desktop", repeat = true }
-"/dl" = { name = "Desktop: move window to next", window = "next-desktop", repeat = true }
-"/dn" = { name = "Desktop: new", shortcut = "win+ctrl+d" }
-"/dx" = { name = "Desktop: close", shortcut = "win+ctrl+f4" }
+"/dh" = { name = "Move window to previous desktop", window = "previous-desktop", repeat = true }
+"/dl" = { name = "Move window to next desktop", window = "next-desktop", repeat = true }
+"/dn" = { name = "New desktop", shortcut = "win+ctrl+d" }
+"/dx" = { name = "Close desktop", shortcut = "win+ctrl+f4" }
 
 # System
-"/ss" = { name = "Screenshot an area", shortcut = "win+shift+s" }
-"/sv" = { name = "Clipboard history", shortcut = "win+v" }
-"/se" = { name = "Emoji panel", shortcut = "win+." }
-"/sl" = { name = "Lock the screen", shell = "rundll32.exe user32.dll,LockWorkStation" }
-"/st" = { name = "Task Manager", shortcut = "ctrl+shift+esc" }
-"/si" = { name = "Settings", shortcut = "win+i" }
-"/sw" = { name = "Settings: Wi-Fi", shell = "start ms-settings:network-wifi" }
-"/sb" = { name = "Settings: Bluetooth", shell = "start ms-settings:bluetooth" }
-"/sd" = { name = "Settings: display", shell = "start ms-settings:display" }
-"/sk" = { name = "Settings: sound", shell = "start ms-settings:sound" }
-"/sn" = { name = "Notifications", shortcut = "win+n" }
-"/sr" = { name = "Run dialog", shortcut = "win+r" }
-"/sx" = { name = "Power-user menu", shortcut = "win+x" }
-"/sh" = { name = "Hidden tray icons", shortcut = "win+b enter" }
-"/r" = { name = "Translate the selection (DeepL)", shortcut = "ctrl+c ctrl+c" }
+"/ss" = { name = "Take screenshot of an area", shortcut = "win+shift+s" }
+"/sv" = { name = "Open clipboard history", shortcut = "win+v" }
+"/se" = { name = "Open emoji panel", shortcut = "win+." }
+"/sl" = { name = "Lock screen", shell = "rundll32.exe user32.dll,LockWorkStation" }
+"/st" = { name = "Open Task Manager", shortcut = "ctrl+shift+esc" }
+"/si" = { name = "Open Settings", shortcut = "win+i" }
+"/sw" = { name = "Open Wi-Fi settings", shell = "start ms-settings:network-wifi" }
+"/sb" = { name = "Open Bluetooth settings", shell = "start ms-settings:bluetooth" }
+"/sd" = { name = "Open display settings", shell = "start ms-settings:display" }
+"/sk" = { name = "Open sound settings", shell = "start ms-settings:sound" }
+"/sn" = { name = "Open notifications", shortcut = "win+n" }
+"/sr" = { name = "Open Run dialog", shortcut = "win+r" }
+"/sx" = { name = "Open Quick Link menu (Win+X)", shortcut = "win+x" }
+"/sh" = { name = "Show hidden tray icons", shortcut = "win+b enter" }
+"/r" = { name = "Translate selected text (DeepL)", shortcut = "ctrl+c ctrl+c" }
 
 # Media
 "/vj" = { name = "Volume down", shortcut = "volumedown", repeat = true }
 "/vk" = { name = "Volume up", shortcut = "volumeup", repeat = true }
-"/vm" = { name = "Mute", shortcut = "volumemute" }
-"/vp" = { name = "Play / pause", shortcut = "playpause" }
+"/vm" = { name = "Mute or unmute", shortcut = "volumemute" }
+"/vp" = { name = "Play or pause media", shortcut = "playpause" }
 "/vl" = { name = "Next track", shortcut = "nexttrack" }
 "/vh" = { name = "Previous track", shortcut = "prevtrack" }
 
 # Mouse at the pointer (Vim directions for scrolling)
-"/mc" = { name = "Mouse: click", mouse = "click" }
-"/mr" = { name = "Mouse: right-click", mouse = "right-click" }
-"/md" = { name = "Mouse: double-click", mouse = "double-click" }
-"/m3" = { name = "Mouse: triple-click", mouse = "triple-click" }
-"/mm" = { name = "Mouse: middle-click", mouse = "middle-click" }
-"/mj" = { name = "Mouse: scroll down", mouse = "scroll-down", repeat = true }
-"/mk" = { name = "Mouse: scroll up", mouse = "scroll-up", repeat = true }
-"/mh" = { name = "Mouse: scroll left", mouse = "scroll-left", repeat = true }
-"/ml" = { name = "Mouse: scroll right", mouse = "scroll-right", repeat = true }
-"/mp" = { name = "Mouse: back", mouse = "back" }
-"/mn" = { name = "Mouse: forward", mouse = "forward" }
-"/mt" = { name = "Go to top", shortcut = "ctrl+home" }
-"/mb" = { name = "Go to bottom", shortcut = "ctrl+end" }
-"/ms" = { name = "Mouse: pick scroll area (labels)", hints = "scroll" }
-"/mg" = { name = "Mouse: hold / drop (drag)", mouse = "drag" }
+"/mc" = { name = "Click at pointer", mouse = "click" }
+"/mr" = { name = "Right-click at pointer", mouse = "right-click" }
+"/md" = { name = "Double-click at pointer", mouse = "double-click" }
+"/m3" = { name = "Triple-click at pointer", mouse = "triple-click" }
+"/mm" = { name = "Middle-click at pointer", mouse = "middle-click" }
+"/mj" = { name = "Scroll down", mouse = "scroll-down", repeat = true }
+"/mk" = { name = "Scroll up", mouse = "scroll-up", repeat = true }
+"/mh" = { name = "Scroll left", mouse = "scroll-left", repeat = true }
+"/ml" = { name = "Scroll right", mouse = "scroll-right", repeat = true }
+"/mp" = { name = "Go back", mouse = "back" }
+"/mn" = { name = "Go forward", mouse = "forward" }
+"/mt" = { name = "Scroll to top", shortcut = "ctrl+home" }
+"/mb" = { name = "Scroll to bottom", shortcut = "ctrl+end" }
+"/ms" = { name = "Choose scroll area (labels)", hints = "scroll" }
+"/mg" = { name = "Start or end drag at pointer", mouse = "drag" }
 
 # Scroll with nothing typed: hold j/k/h/l to keep scrolling (Vim directions). No chord may start with these letters.
 "j" = { name = "Scroll down (hold)", mouse = "scroll-down", repeat = true }
@@ -121,19 +121,19 @@ cpf = { name = "Copy: file name (labels)", hints = "copy-name" }
 "l" = { name = "Scroll right (hold)", mouse = "scroll-right", repeat = true }
 
 # Tabs: Chrome, Firefox. Antigravity, Windows Terminal and Excel change some of these in their own files.
-"/tj" = { name = "Tab: next", shortcut = "ctrl+tab", repeat = true }
-"/tk" = { name = "Tab: previous", shortcut = "ctrl+shift+tab", repeat = true }
-"/tn" = { name = "Tab: new", shortcut = "ctrl+t" }
-"/tx" = { name = "Tab: close", shortcut = "ctrl+w" }
-"/th" = { name = "Tab: move left", shortcut = "ctrl+shift+pageup", repeat = true }
-"/tl" = { name = "Tab: move right", shortcut = "ctrl+shift+pagedown", repeat = true }
+"/tj" = { name = "Next tab", shortcut = "ctrl+tab", repeat = true }
+"/tk" = { name = "Previous tab", shortcut = "ctrl+shift+tab", repeat = true }
+"/tn" = { name = "New tab", shortcut = "ctrl+t" }
+"/tx" = { name = "Close tab", shortcut = "ctrl+w" }
+"/th" = { name = "Move tab left", shortcut = "ctrl+shift+pageup", repeat = true }
+"/tl" = { name = "Move tab right", shortcut = "ctrl+shift+pagedown", repeat = true }
 
 # Hint labels: type the chord, then the label's letters, release Space to click it
 ";" = { name = "Click (labels)", hints = "click" }
 "'" = { name = "Right-click (labels)", hints = "right-click" }
-"[" = { name = "Middle-click / new tab (labels)", hints = "middle-click" }
-"]" = { name = "Double-click / open file (labels)", hints = "double-click" }
-"=" = { name = "Drag: pick up, then drop (labels)", hints = "drag" }
-"/mo" = { name = "Mouse: hover (labels)", hints = "hover" }
-"/;" = { name = "Taskbar: click (labels)", hints = "click", on = "taskbar" }
-"/'" = { name = "Taskbar: right-click (labels)", hints = "right-click", on = "taskbar" }
+"[" = { name = "Middle-click: open link in new tab (labels)", hints = "middle-click" }
+"]" = { name = "Double-click: open file (labels)", hints = "double-click" }
+"=" = { name = "Drag and drop (labels)", hints = "drag" }
+"/mo" = { name = "Hover (labels)", hints = "hover" }
+"/;" = { name = "Click taskbar (labels)", hints = "click", on = "taskbar" }
+"/'" = { name = "Right-click taskbar (labels)", hints = "right-click", on = "taskbar" }

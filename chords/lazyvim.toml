@@ -5,8 +5,8 @@ app = "windowsterminal.exe"
 title = "nvim"
 
 [chords]
-fe = { name = "Explorer", shortcut = "space e" }
+fe = { name = "Open file explorer", shortcut = "space e" }
 ff = { name = "Find files", shortcut = "space space" }
-fg = { name = "Grep", shortcut = "space /" }
+fg = { name = "Search in files (grep)", shortcut = "space /" }
 fs = { name = "Search in files", shortcut = "space /" }
-bd = { name = "Delete buffer", shortcut = "space b d" }
+bd = { name = "Close file (delete buffer)", shortcut = "space b d" }

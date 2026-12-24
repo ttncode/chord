@@ -52,8 +52,6 @@ use crate::window;
 use crate::keys::{Key, parse_shortcut};
 use crate::machine::{Effect, Machine, Picked, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, AfterRepeat, after_repeat, step, glide_direction, glide_speed};
 
-/// Shows the whole list for the rest of the hold.
-const LIST_CHORD: &str = "//";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CAPS: [Key; 1] = [Key { vk: VK_CAPITAL, extended: false }];
 const ESC: [Key; 1] = [Key { vk: VK_ESCAPE, extended: false }];
@@ -147,7 +145,8 @@ impl Session {
 
     fn search_view(&self, query: &str, selected: Option<usize>) -> panel::View {
         let rows = config::search(&self.chords, query);
-        panel::View { app: self.app.clone(), typed: query.to_string(), rows, groups: Vec::new(), search: true, selected }
+        let (_, groups) = config::listed(&self.chords, &self.groups, query);
+        panel::View { app: self.app.clone(), typed: query.to_string(), rows, groups, search: true, selected }
     }
 
     fn after_repeat(&self, ran: &Option<(String, String)>, buffer: &str) -> Option<AfterRepeat> {
@@ -542,7 +541,6 @@ pub fn run(chords_dir: PathBuf) {
                 picked = Picked::default();
                 end_hints(&mut hints);
                 let s = Session::start(&chords_dir);
-                panel::list_once(false);
                 panel::show(s.view(""));
                 session = Some(s);
                 acted = false;
@@ -594,7 +592,7 @@ pub fn run(chords_dir: PathBuf) {
                     _ => buffer.clone(),
                 };
                 if let Some(action) = s.repeat_action(&candidate).filter(|_| typed_letter) {
-                    panel::show_running(s.view(&candidate));
+                    panel::show(s.view(&candidate));
                     // Tap only: a held key would flicker the window through every frame of its layout.
                     if matches!(action, Action::Window(_)) {
                         say!("  -> {candidate}");
@@ -604,13 +602,6 @@ pub fn run(chords_dir: PathBuf) {
                     }
                     ran = Some((buffer.clone(), candidate));
                     acted = true;
-                    continue;
-                }
-                if typed_letter && buffer == LIST_CHORD && !config::continues(&s.chords, &buffer) {
-                    panel::list_once(true);
-                    picked.pick();
-                    buffer.clear();
-                    panel::show(s.view(""));
                     continue;
                 }
                 // Exactly a hint chord: show its labels.
@@ -638,16 +629,6 @@ pub fn run(chords_dir: PathBuf) {
                     _ => picked.after(letters).to_string(),
                 };
                 acted = true;
-                // `/` then `?` asks for the list like `//`.
-                if chord == LIST_CHORD && chord != buffer {
-                    picked.pick();
-                    buffer.clear();
-                    if let Some(s) = &session {
-                        panel::list_once(true);
-                        panel::show(s.view(""));
-                    }
-                    continue;
-                }
                 // A Caps tap ran (and cleared) the typed letters; Shift + letter keeps them.
                 if chord == buffer {
                     // `jj` ran `j` twice: Caps runs `j` again.

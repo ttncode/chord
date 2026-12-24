@@ -11,8 +11,8 @@ tp = { name = "Previous tab", shortcut = "ctrl+shift+tab", repeat = true }
 sv = { name = "Split pane right", shortcut = "alt+shift+plus" }
 sh = { name = "Split pane down", shortcut = "alt+shift+-" }
 # Ctrl+T and Ctrl+W belong to the shell and Ctrl+Shift+PgUp/PgDn scroll the buffer, so these override the global tab chords.
-"/tn" = { name = "Tab: new", shortcut = "ctrl+shift+t" }
-"/td" = { name = "Tab: duplicate", shortcut = "ctrl+shift+d" }
-"/tx" = { name = "Tab: close (its pane first, when split)", shortcut = "ctrl+shift+w" }
-"/th" = { name = "Tab: move left", palette = "Move tab backward", repeat = true }
-"/tl" = { name = "Tab: move right", palette = "Move tab forward", repeat = true }
+"/tn" = { name = "New tab", shortcut = "ctrl+shift+t" }
+"/td" = { name = "Duplicate tab", shortcut = "ctrl+shift+d" }
+"/tx" = { name = "Close tab (its pane first, when split)", shortcut = "ctrl+shift+w" }
+"/th" = { name = "Move tab left", palette = "Move tab backward", repeat = true }
+"/tl" = { name = "Move tab right", palette = "Move tab forward", repeat = true }

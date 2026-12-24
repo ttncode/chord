@@ -970,9 +970,19 @@ mod tests {
     }
 
     #[test]
+    fn default_chords_are_found_by_what_they_do() {
+        let chords = available(&defaults(), "chrome.exe", "");
+        let found = |query: &str| search(&chords, query).into_iter().map(|(chord, _)| chord).collect::<Vec<_>>();
+        assert_eq!(found("copy"), ["cpa", "cpf", "cpr"]);
+        assert_eq!(found("tab new window"), ["/tw"]);
+        assert_eq!(found("email"), ["/o"]);
+        assert_eq!(found("downloads"), ["/ed"]);
+    }
+
+    #[test]
     fn a_default_chord_works_when_the_users_files_lack_it() {
         let files = with_defaults(&["name = 'Mine'\n[chords]\ngg = { name = 'Mine', shortcut = 'f1' }"]);
-        assert_eq!(name_of(&files, "chrome.exe", "/tj").as_deref(), Some("Tab: next"));
+        assert_eq!(name_of(&files, "chrome.exe", "/tj").as_deref(), Some("Next tab"));
         assert_eq!(name_of(&files, "excel.exe", "/tj").as_deref(), Some("Next sheet"));
         assert_eq!(name_of(&files, "chrome.exe", "gg").as_deref(), Some("Mine"));
     }
@@ -994,7 +1004,7 @@ mod tests {
 
         let in_excel = with_defaults(&["name = 'Mine'\napp = 'excel.exe'\n[chords]\n'/tx' = false"]);
         assert_eq!(name_of(&in_excel, "excel.exe", "/tx"), None);
-        assert_eq!(name_of(&in_excel, "chrome.exe", "/tx").as_deref(), Some("Tab: close"));
+        assert_eq!(name_of(&in_excel, "chrome.exe", "/tx").as_deref(), Some("Close tab"));
     }
 
     #[test]
@@ -1012,7 +1022,7 @@ mod tests {
         assert_eq!(name_of(&files, "chrome.exe", "k").as_deref(), Some("Scroll up (hold)"));
         // `/t` runs only when Space is let go, so longer chords don't hide it.
         let files = with_defaults(&["name = 'Mine'\n[chords]\n'/tz' = { name = 'Mine', shortcut = 'f1' }"]);
-        assert_eq!(name_of(&files, "chrome.exe", "/t").as_deref(), Some("Windows Terminal"));
+        assert_eq!(name_of(&files, "chrome.exe", "/t").as_deref(), Some("Open Windows Terminal"));
     }
 
     #[test]

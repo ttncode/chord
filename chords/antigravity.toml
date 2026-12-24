@@ -4,31 +4,31 @@ app = "antigravity ide.exe"
 
 [chords]
 # Menu bar: m + the menu's first letter. Then arrows + Enter pick an item.
-mf = { name = "Menu: File", shortcut = "alt+f" }
-me = { name = "Menu: Edit", shortcut = "alt+e" }
-ms = { name = "Menu: Selection", shortcut = "alt+s" }
-mv = { name = "Menu: View", shortcut = "alt+v" }
-mg = { name = "Menu: Go", shortcut = "alt+g" }
-mr = { name = "Menu: Run", shortcut = "alt+r" }
-mt = { name = "Menu: Terminal", shortcut = "alt+t" }
-mh = { name = "Menu: Help", shortcut = "alt+h" }
+mf = { name = "Open File menu", shortcut = "alt+f" }
+me = { name = "Open Edit menu", shortcut = "alt+e" }
+ms = { name = "Open Selection menu", shortcut = "alt+s" }
+mv = { name = "Open View menu", shortcut = "alt+v" }
+mg = { name = "Open Go menu", shortcut = "alt+g" }
+mr = { name = "Open Run menu", shortcut = "alt+r" }
+mt = { name = "Open Terminal menu", shortcut = "alt+t" }
+mh = { name = "Open Help menu", shortcut = "alt+h" }
 
 gd = { name = "Go to definition", shortcut = "f12" }
 gf = { name = "Go to file", shortcut = "ctrl+p" }
 ff = { name = "Find files", shortcut = "ctrl+p" }
-cp = { name = "Command palette", shortcut = "ctrl+shift+p" }
+cp = { name = "Open command palette", shortcut = "ctrl+shift+p" }
 
-fe = { name = "Focus Explorer", shortcut = "ctrl+shift+e" }
+fe = { name = "Show Explorer", shortcut = "ctrl+shift+e" }
 ts = { name = "Toggle sidebar", shortcut = "ctrl+b" }
-ca = { name = "Collapse folders in Explorer", palette = "Collapse Folders in Explorer" }
+ca = { name = "Collapse all folders in Explorer", palette = "Collapse Folders in Explorer" }
 fr = { name = "Reveal current file in Explorer", palette = "File: Reveal Active File in Explorer View" }
 
 tt = { name = "Toggle terminal", shortcut = "ctrl+`" }
 fs = { name = "Search in files", shortcut = "ctrl+shift+f" }
-fg = { name = "Focus Source Control", shortcut = "ctrl+shift+g" }
-fd = { name = "Focus editor", shortcut = "ctrl+1" }
+fg = { name = "Show Source Control", shortcut = "ctrl+shift+g" }
+fd = { name = "Go to editor", shortcut = "ctrl+1" }
 
 # Ctrl+Tab goes by last use here and Ctrl+T searches symbols, so these override the global tab chords.
-"/tj" = { name = "Tab: next", shortcut = "ctrl+pagedown", repeat = true }
-"/tk" = { name = "Tab: previous", shortcut = "ctrl+pageup", repeat = true }
-"/tn" = { name = "Tab: new file", shortcut = "ctrl+n" }
+"/tj" = { name = "Next tab", shortcut = "ctrl+pagedown", repeat = true }
+"/tk" = { name = "Previous tab", shortcut = "ctrl+pageup", repeat = true }
+"/tn" = { name = "New file", shortcut = "ctrl+n" }

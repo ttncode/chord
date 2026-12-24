@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- `//` (or `/?`) opens search, like `Tab`: let go of the keys and type what the chord does (`copy`, `screenshot`, `email`) or its keys, then `Enter` runs it. It used to list chords by their first letters only. `//` in your own chords no longer works.
+- Default chords have clearer descriptions in standard words, such as "Move tab to new window" and "Open Outlook (email)". Chords in your own files keep the names you gave them.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

@@ -8,7 +8,7 @@
 
 Keyboard chords for Windows. Hold **Caps Lock**, hold **Space**, type a few letters, release Space: the matching action runs in the app in front. Chords live in plain TOML files, per app.
 
-- **Shortcuts you don't have to remember:** a small pill shows what the typed keys run; `//` lists every chord for the app in front and narrows as you type.
+- **Shortcuts you don't have to remember:** a small pill shows what the typed keys run; `//` lists every chord for the app in front and searches them by description.
 - **Mouse-free:** switch apps, snap windows, scroll, and click any button through Vimium-style labels.
 - **Small and fast:** one native Rust program, no runtime, no background service.
 
@@ -41,7 +41,7 @@ Inside chord mode:
 | `j` `k` `h` `l` (nothing typed) | Scroll down / up / left / right. Tap again to scroll again (`j j j k`), or hold to glide. If the pointer isn't on a scrolling area of the window in front, it first moves to the biggest one |
 | Arrow keys | Move the mouse pointer: a tap nudges it, holding glides it slowly, then faster. Two arrows go diagonal. Then click with `/mc`, `/mr`, `/md` |
 | Ctrl / Alt / Win + key | Passed to the app as a normal shortcut |
-| `Tab` | Search chords by name or keys when you forgot one. Let go of Caps Lock and Space and type words (`down` finds "Go to Downloads"). `Down` / `Up` pick, `Enter` runs, `Esc` closes. Label chords (`;`) only show their keys here. Search closes when another window comes in front or after 15 s without a key |
+| `//` or `Tab` | Search chords by description or keys when you forgot one. Let go of Caps Lock and Space and type words (`downloads` finds "Open Downloads folder"). `Down` / `Up` pick, `Enter` runs, `Esc` closes. Label chords (`;`) only show their keys here. Search closes when another window comes in front or after 15 s without a key |
 
 Caps Lock alone still toggles Caps Lock. Space alone still types a space.
 
@@ -77,7 +77,7 @@ Key names: `ctrl shift alt win`, `a`–`z`, `0`–`9`, `f1`–`f24`, `left right
 
 Chord letters: `a`–`z`, `0`–`9` and `` ; = , - . / [ ] ' ``. Start global chords with a symbol (`/e`) so they never clash with app chords.
 
-**Groups:** an optional `[groups]` table names chord prefixes, e.g. `"/w" = "Window"`. After `//`, the panel lists the groups that start with your letters on its last line, right of "N more" (type `/` to see every global group). A group in an app's file beats a global one with the same prefix.
+**Groups:** an optional `[groups]` table names chord prefixes, e.g. `"/w" = "Window"`. Search (`//`) lists the groups that start with your letters on its last line, right of "N more". A group in an app's file beats a global one with the same prefix.
 
 **Regex chords:** parts in `( )` are a regular expression, the rest is literal; `$1`…`$9` in `name`, `shell` and `palette` are filled from the match. Example: `'/o(\d+)' = { name = "Open port $1", shell = 'start http://localhost:$1' }`, then type `/o3000`. An exact chord beats a pattern.
 
@@ -130,7 +130,7 @@ If a button gets no label, run chord with `--debug-hints`, press `;` there, and 
 
 ## Look
 
-While you hold Caps Lock + Space, a small pill at the bottom of the screen shows the keys typed and what they run. Type `//` to see the full list for that hold; search (`Tab`) shows it too.
+While you hold Caps Lock + Space, a small pill at the bottom of the screen shows the keys typed and what they run. Type `//` to list and search them all by description.
 
 The panel and labels follow macOS: rounded corners, a soft shadow, Apple's system colours, keycaps for the keys, short fade animations. They follow Windows' light or dark mode, and the animations turn off when Windows' "Animation effects" setting is off.
 
@@ -174,7 +174,7 @@ Install:
 - [ ] `cargo run --release` in a terminal still prints each chord there.
 
 Panel and tray:
-- [ ] Holding Caps Lock + Space and typing `//` fades the panel in near the top centre, without taking focus from the app; typing narrows it and colours the typed keys blue; releasing Space fades it out.
+- [ ] Holding Caps Lock + Space and typing `//` fades the search panel in near the top centre, without taking focus from the app; it stays after the keys are let go, typing a description narrows it, `Enter` runs the highlighted chord and `Esc` closes it.
 - [ ] Holding Caps Lock + Space shows a pill at the bottom centre with the app, then the typed keys and the chord's name; it stays while `j` scrolls and hides while labels show.
 - [ ] `cpa` + a label copies the full path (File Explorer, Antigravity's file list) or the address of a link (browser); `cpr` the path in the project or site; `cpf` the name.
 - [ ] Switching Windows between light and dark mode changes the panel, the tray icon (⌘) and the tray menu to match.

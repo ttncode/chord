@@ -70,7 +70,7 @@ pub enum Effect {
     Quit,
     /// The newest letter typed in chord mode was let go: a held `repeat` chord stops.
     KeyUp,
-    /// Search is open (Tab in chord mode) and this is its text.
+    /// Search is open (`//` or Tab in chord mode) and this is its text.
     Search(Chord),
     /// Down or Up in search: move the highlight.
     Move { down: bool },
@@ -284,13 +284,9 @@ impl Machine {
                 self.buffer = Chord::new();
                 self.block(i, Some(Effect::Erase(self.buffer)))
             }
-            VK_TAB => {
-                self.chord_mode = false;
-                self.arrows = 0;
-                self.search = true;
-                self.buffer = Chord::new();
-                self.block(i, Some(Effect::Search(self.buffer)))
-            }
+            VK_TAB => self.open_search(i),
+            // `//` (or `/?`): no chord can start with it.
+            VK_OEM_2 if self.buffer.as_str().ends_with('/') => self.open_search(i),
             _ => match char_of(vk) {
                 Some(c) if self.shift_held() && self.buffer.len < CHORD_CAP => {
                     let mut fired = self.buffer;
@@ -347,9 +343,19 @@ impl Machine {
         Decision { block: true, effect: None }
     }
 
+    fn open_search(&mut self, i: usize) -> Decision {
+        self.chord_mode = false;
+        self.arrows = 0;
+        self.search = true;
+        self.buffer = Chord::new();
+        self.block(i, Some(Effect::Search(self.buffer)))
+    }
+
     /// No blocked check here: auto-repeat types and moves like in any search box.
     fn search_press(&mut self, vk: u16, i: usize) -> Decision {
         let effect = match vk {
+            // Still held from the `//` that opened search.
+            VK_OEM_2 if self.buffer.len == 0 && self.blocked[i] => return self.block(i, None),
             VK_ESCAPE | VK_CAPITAL => {
                 self.search = false;
                 // Caps here is the start of a new chord: its release must not toggle Caps Lock.
@@ -626,6 +632,22 @@ mod tests {
         assert_eq!(press(&mut m, VK_RETURN), block_with(Effect::Pick));
         assert_eq!(release(&mut m, VK_RETURN), block());
         assert_eq!(press(&mut m, D), pass());
+    }
+
+    #[test]
+    fn two_slashes_open_search_and_holding_the_second_types_nothing() {
+        for shift in [false, true] {
+            let mut m = in_chord_mode();
+            assert_eq!(press(&mut m, VK_OEM_2), block_with(Effect::Show(chord("/"))));
+            release(&mut m, VK_OEM_2);
+            if shift {
+                press(&mut m, 0xA0);
+            }
+            assert_eq!(press(&mut m, VK_OEM_2), block_with(Effect::Search(chord(""))));
+            assert_eq!(press(&mut m, VK_OEM_2), block());
+            release(&mut m, VK_OEM_2);
+            assert_eq!(press(&mut m, VK_OEM_2), block_with(Effect::Search(chord("/"))));
+        }
     }
 
     #[test]
