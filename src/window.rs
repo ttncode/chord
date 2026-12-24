@@ -21,12 +21,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow, GetClassNameW, GetWindowLongW, GetWindowRect, GWL_EXSTYLE, IsZoomed, WS_EX_TOOLWINDOW, SW_HIDE, SW_MAXIMIZE, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, GetCursorPos, PostMessageW, SC_MOVE, WM_SYSCOMMAND,
 };
-use windows::Win32::Foundation::E_FAIL;
+use windows::Win32::Foundation::{E_FAIL, HANDLE};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Com::{
-    CLSIDFromProgID, COINIT_MULTITHREADED, CoInitializeEx, DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPPARAMS, IDispatch,
+    CLSCTX_ALL, CLSIDFromProgID, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPPARAMS, IDispatch,
 };
 use windows::Win32::System::Ole::GetActiveObject;
-use windows::core::{GUID, Interface, PCWSTR, VARIANT, w};
+use windows::core::{BSTR, GUID, Interface, PCWSTR, VARIANT, w};
 
 use crate::config::Mouse;
 use crate::layout::{self, Layout};
@@ -105,6 +107,24 @@ fn bring_to_front(hwnd: HWND) {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// Call before starting a program: its window comes to the front once it opens. Windows leaves it behind
+/// the one in use, as a background program (chord) started it. Not when the user moved on meanwhile.
+pub fn front_next_window() {
+    let from = unsafe { GetForegroundWindow() }.0 as isize;
+    let open: Vec<isize> = app_windows().into_iter().map(|w| w.0 as isize).collect();
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            std::thread::sleep(Duration::from_millis(100));
+            if unsafe { GetForegroundWindow() }.0 as isize != from {
+                return;
+            }
+            if let Some(new) = app_windows().into_iter().find(|w| !open.contains(&(w.0 as isize))) {
+                return bring_to_front(new);
+            }
+        }
+    });
 }
 
 /// The left button is down. Reads the real state, so a physical click in between can't leave a
@@ -218,14 +238,7 @@ fn excel_scroll(columns: i32) {
             let mut app = None;
             GetActiveObject(&CLSIDFromProgID(w!("Excel.Application"))?, None, &mut app)?;
             let app: IDispatch = app.ok_or(windows::core::Error::from(E_FAIL))?.cast()?;
-            let active = dispatch(&app, w!("ActiveWindow"), DISPATCH_PROPERTYGET, &mut [])?;
-            // windows-rs converts only VT_UNKNOWN; Excel hands back VT_DISPATCH.
-            const VT_DISPATCH: u16 = 9;
-            let raw = &active.as_raw().Anonymous.Anonymous;
-            if raw.vt != VT_DISPATCH {
-                return Err(windows::core::Error::from(E_FAIL));
-            }
-            let active = IDispatch::from_raw_borrowed(&raw.Anonymous.pdispVal).ok_or(windows::core::Error::from(E_FAIL))?.clone();
+            let active = object(&dispatch(&app, w!("ActiveWindow"), DISPATCH_PROPERTYGET, &mut [])?)?;
             // SmallScroll(Down, Up, ToRight, ToLeft); COM takes arguments last first.
             let mut args = [VARIANT::from((-columns).max(0)), VARIANT::from(columns.max(0)), VARIANT::from(0), VARIANT::from(0)];
             dispatch(&active, w!("SmallScroll"), DISPATCH_METHOD, &mut args)?;
@@ -234,6 +247,78 @@ fn excel_scroll(columns: i32) {
     };
     if let Err(e) = scroll() {
         say!("  ! could not scroll Excel: {e}");
+    }
+}
+
+/// Full paths of the files selected in the Explorer window in front.
+fn explorer_selection() -> windows::core::Result<Vec<String>> {
+    let front = unsafe { GetForegroundWindow() }.0 as i64;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let shell: IDispatch = CoCreateInstance(&CLSIDFromProgID(w!("Shell.Application"))?, None, CLSCTX_ALL)?;
+        let windows = object(&dispatch(&shell, w!("Windows"), DISPATCH_METHOD, &mut [])?)?;
+        for window in each(&windows)? {
+            if i64::try_from(&dispatch(&window, w!("HWND"), DISPATCH_PROPERTYGET, &mut [])?)? != front {
+                continue;
+            }
+            // shortcut: Windows 11 lists each tab of the window; the first one counts, find the active tab if asked.
+            let view = object(&dispatch(&window, w!("Document"), DISPATCH_PROPERTYGET, &mut [])?)?;
+            let selected = object(&dispatch(&view, w!("SelectedItems"), DISPATCH_METHOD, &mut [])?)?;
+            return each(&selected)?
+                .iter()
+                .map(|file| Ok(BSTR::try_from(&dispatch(file, w!("Path"), DISPATCH_PROPERTYGET, &mut [])?)?.to_string()))
+                .collect();
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Copies the paths of the files selected in Explorer, one per line.
+pub fn copy_selected_paths() {
+    match explorer_selection() {
+        Ok(paths) if paths.is_empty() => say!("  -> no file selected in File Explorer"),
+        Ok(paths) => {
+            if let Err(e) = copy_text(&paths.join("\r\n")) {
+                say!("  ! could not copy the path: {e}");
+            }
+        }
+        Err(e) => say!("  ! could not read File Explorer's selection: {e}"),
+    }
+}
+
+fn copy_text(text: &str) -> windows::core::Result<()> {
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(memory).cast(), wide.len());
+        let _ = GlobalUnlock(memory);
+        OpenClipboard(HWND::default())?;
+        // Windows owns the memory from here on.
+        let copied = EmptyClipboard().and_then(|()| SetClipboardData(CF_UNICODETEXT, HANDLE(memory.0)).map(|_| ()));
+        let _ = CloseClipboard();
+        copied
+    }
+}
+
+/// The items of a COM automation collection.
+unsafe fn each(collection: &IDispatch) -> windows::core::Result<Vec<IDispatch>> {
+    unsafe {
+        let count = i32::try_from(&dispatch(collection, w!("Count"), DISPATCH_PROPERTYGET, &mut [])?)?;
+        // An Explorer window that is closing is an empty item.
+        Ok((0..count).filter_map(|i| object(&dispatch(collection, w!("Item"), DISPATCH_METHOD, &mut [VARIANT::from(i)]).ok()?).ok()).collect())
+    }
+}
+
+/// The COM object in `value`: windows-rs converts only VT_UNKNOWN, but automation hands back VT_DISPATCH.
+unsafe fn object(value: &VARIANT) -> windows::core::Result<IDispatch> {
+    const VT_DISPATCH: u16 = 9;
+    unsafe {
+        let raw = &value.as_raw().Anonymous.Anonymous;
+        if raw.vt != VT_DISPATCH {
+            return Err(windows::core::Error::from(E_FAIL));
+        }
+        Ok(IDispatch::from_raw_borrowed(&raw.Anonymous.pdispVal).ok_or(windows::core::Error::from(E_FAIL))?.clone())
     }
 }
 

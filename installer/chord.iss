@@ -73,5 +73,8 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
+  begin
     RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'chord');
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\ttncode\chord');
+  end;
 end;

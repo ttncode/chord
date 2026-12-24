@@ -50,6 +50,8 @@ use crate::window;
 use crate::keys::{Key, parse_shortcut};
 use crate::machine::{Effect, Machine, Picked, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, AfterRepeat, after_repeat, step, glide_direction, glide_speed};
 
+/// Shows the whole list for the rest of the hold, when it is turned off in the tray menu.
+const LIST_CHORD: &str = "//";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CAPS: [Key; 1] = [Key { vk: VK_CAPITAL, extended: false }];
 const ESC: [Key; 1] = [Key { vk: VK_ESCAPE, extended: false }];
@@ -491,6 +493,7 @@ pub fn run(chords_dir: PathBuf) {
                 picked = Picked::default();
                 end_hints(&mut hints);
                 let s = Session::start(&chords_dir);
+                panel::list_once(false);
                 panel::show(s.view(""));
                 session = Some(s);
                 acted = false;
@@ -542,7 +545,7 @@ pub fn run(chords_dir: PathBuf) {
                     _ => buffer.clone(),
                 };
                 if let Some(action) = s.repeat_action(&candidate).filter(|_| typed_letter) {
-                    panel::hide();
+                    panel::show_running(s.view(&candidate));
                     // Tap only: a held key would flicker the window through every frame of its layout.
                     if matches!(action, Action::Window(_)) {
                         say!("  -> {candidate}");
@@ -552,6 +555,13 @@ pub fn run(chords_dir: PathBuf) {
                     }
                     ran = Some((buffer.clone(), candidate));
                     acted = true;
+                    continue;
+                }
+                if typed_letter && buffer == LIST_CHORD && !config::continues(&s.chords, &buffer) {
+                    panel::list_once(true);
+                    picked.pick();
+                    buffer.clear();
+                    panel::show(s.view(""));
                     continue;
                 }
                 // Exactly a hint chord: show its labels.
@@ -579,6 +589,16 @@ pub fn run(chords_dir: PathBuf) {
                     _ => picked.after(letters).to_string(),
                 };
                 acted = true;
+                // `/` then `?` asks for the list like `//`.
+                if chord == LIST_CHORD && chord != buffer {
+                    picked.pick();
+                    buffer.clear();
+                    if let Some(s) = &session {
+                        panel::list_once(true);
+                        panel::show(s.view(""));
+                    }
+                    continue;
+                }
                 // A Caps tap ran (and cleared) the typed letters; Shift + letter keeps them.
                 if chord == buffer {
                     // `jj` ran `j` twice: Caps runs `j` again.
@@ -817,6 +837,7 @@ fn run_action(action: &Action) {
             std::thread::sleep(Duration::from_millis(50));
             send_combo(&shortcut("enter"));
         }
+        Action::CopyPath => window::copy_selected_paths(),
         Action::Shell(command) => run_shell(command),
         Action::Focus { exe, launch } => {
             if !window::focus_app(exe, exe_of) {
@@ -837,6 +858,15 @@ fn run_action(action: &Action) {
             window::move_to_desktop(step, || send_combo(&parse_shortcut(keys).expect("built-in shortcut").remove(0)));
         }
         Action::Window(Layout::Move) => window::start_move(),
+        Action::Window(Layout::FromTab) => match uia::move_tab_to_new_window(unsafe { GetForegroundWindow() }) {
+            Ok(true) => {}
+            moved => {
+                // Closes the tab's menu, and its submenu if that was open.
+                send_combo(&parse_shortcut("esc").expect("built-in shortcut").remove(0));
+                send_combo(&parse_shortcut("esc").expect("built-in shortcut").remove(0));
+                say!("  -> the tab can't move to a new window{}", moved.err().map_or(String::new(), |e| format!(": {e}")));
+            }
+        },
         Action::Window(layout) => window::snap(*layout),
         // Hint chords never get here: `run` handles them while typing.
         Action::Hints(_) => {}
@@ -876,6 +906,7 @@ fn aim_wheel() {
 }
 
 fn run_shell(command: &str) {
+    window::front_next_window();
     let spawned = std::process::Command::new("cmd")
         .raw_arg(config::cmd_line(command))
         .creation_flags(CREATE_NO_WINDOW)

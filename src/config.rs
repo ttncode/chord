@@ -19,6 +19,8 @@ pub enum Action {
     Hints(Hint),
     /// Moves and resizes the window in front.
     Window(Layout),
+    /// Copies the paths of the files selected in File Explorer.
+    CopyPath,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,6 +256,20 @@ pub fn listed(chords: &[(String, String)], groups: &[(String, String)], buffer: 
     (rows, groups)
 }
 
+/// What releasing Space does now, for the status pill: the name of the chord typed, or how many of `rows`
+/// (from `listed`) still match.
+pub fn status(rows: &[(String, String)], typed: &str) -> String {
+    let runs = |chord: &str| match chord.split_once('(') {
+        Some((literal, _)) => typed.len() > literal.len(),
+        None => chord == typed,
+    };
+    match rows.iter().find(|(chord, _)| runs(chord)) {
+        Some((_, name)) => name.clone(),
+        None if rows.is_empty() => "No chord".into(),
+        None => format!("{} chords", rows.len()),
+    }
+}
+
 /// True when a chord starts with `buffer`: more letters can still finish it. Unlike `listed`, letters
 /// past a pattern's literal part don't count.
 pub fn continues(chords: &[(String, String)], buffer: &str) -> bool {
@@ -283,7 +299,7 @@ pub fn hint_prefix(files: &[ChordFile], exe: &str, title: &str, chord: &str) -> 
 }
 
 /// The default chord files, built into the program so an update brings new chords.
-const DEFAULTS: [(&str, &str); 7] = [
+const DEFAULTS: [(&str, &str); 8] = [
     ("global.toml", include_str!("../chords/global.toml")),
     ("antigravity.toml", include_str!("../chords/antigravity.toml")),
     ("windows-terminal.toml", include_str!("../chords/windows-terminal.toml")),
@@ -291,6 +307,7 @@ const DEFAULTS: [(&str, &str); 7] = [
     ("excel.toml", include_str!("../chords/excel.toml")),
     ("chrome.toml", include_str!("../chords/chrome.toml")),
     ("firefox.toml", include_str!("../chords/firefox.toml")),
+    ("explorer.toml", include_str!("../chords/explorer.toml")),
 ];
 
 /// Remote desktop and VM windows: their own machine runs its own chord, and they sync Caps Lock
@@ -437,6 +454,8 @@ fn parse_chord(key: &str, value: &toml::Value) -> Result<(Chord, Option<regex::R
             "shortcut" => actions.push(Action::Shortcut(parse_shortcut(s)?)),
             "shell" => actions.push(Action::Shell(s.clone())),
             "palette" => actions.push(Action::Palette(s.clone())),
+            "copy" if s == "path" => actions.push(Action::CopyPath),
+            "copy" => return Err(format!("unknown copy '{s}' (path)")),
             "focus" => actions.push(Action::Focus { exe: s.to_lowercase(), launch: None }),
             "launch" => launch = Some(s.clone()),
             "on" => on = Some(s.clone()),
@@ -492,7 +511,7 @@ fn parse_chord(key: &str, value: &toml::Value) -> Result<(Chord, Option<regex::R
     }
     match <[Action; 1]>::try_from(actions) {
         Ok([action]) => Ok((Chord { name, action, repeat }, pattern)),
-        Err(_) => Err("needs exactly one of 'shortcut', 'shell', 'palette', 'focus', 'mouse', 'hints', 'window'".into()),
+        Err(_) => Err("needs exactly one of 'shortcut', 'shell', 'palette', 'focus', 'mouse', 'hints', 'window', 'copy'".into()),
     }
 }
 
@@ -531,6 +550,16 @@ mod tests {
         // A pattern chord stays while the typed letters run past its literal part.
         assert_eq!(listed(&chords, &groups, "w12"), (vec![row("w(\\d+)")], vec![]));
         assert_eq!(listed(&chords, &groups, "q"), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_status_names_the_chord_typed_or_counts_the_rest() {
+        let row = |chord: &str, name: &str| (chord.to_string(), name.to_string());
+        let rows = [row("/t", "Terminal"), row("/td", "Duplicate")];
+        assert_eq!(status(&rows, "/t"), "Terminal");
+        assert_eq!(status(&rows, "/"), "2 chords");
+        assert_eq!(status(&[], "/tz"), "No chord");
+        assert_eq!(status(&[row("(\\d+)g", "Go to line")], "12"), "Go to line");
     }
 
     #[test]
@@ -818,6 +847,13 @@ mod tests {
         assert_eq!(f.chords["/wh"].action, Action::Window(Layout::Left));
         let (_, errors) = parse_file("g.toml", "name = \"G\"\n[chords]\n\"/w\" = { name = \"x\", window = \"middle\" }\n");
         assert!(errors[0].starts_with("g.toml: chord '/w': window \"middle\" must be left, right,"), "{errors:?}");
+    }
+
+    #[test]
+    fn copy_parses_only_path() {
+        let (file, errors) = parse_file("a.toml", "name = \"a\"\n[chords]\ncp = { name = \"P\", copy = \"path\" }\nx = { name = \"X\", copy = \"name\" }");
+        assert_eq!(file.unwrap().chords["cp"].action, Action::CopyPath);
+        assert_eq!(errors, ["a.toml: chord 'x': unknown copy 'name' (path)"]);
     }
 
     #[test]

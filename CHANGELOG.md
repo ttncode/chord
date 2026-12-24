@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `/tw` moves the current Chrome tab into a new window, with its history and what you typed on the page. When it is the window's only tab, nothing happens. It reads Chrome's tab menu, so it needs Chrome in English.
+- `/ed` opens File Explorer at Downloads.
+- `cp` in File Explorer copies the selected file's path (a new action for your own chords too: `copy = "path"`). `;`, a file's label and `cp` do it in one hold.
+- Tray menu → **Show chord list** turns the list off. A small pill at the bottom of the screen then shows the keys typed and what they run. `//` brings the list back for that hold, and search (`Tab`) always shows it.
+
+### Fixed
+
+- A program started by a chord opens in front instead of behind the window in use.
+- Entries of a right-click menu get labels in Explorer and other classic Windows apps. Only the window behind the menu did.
+
 ## [0.8.2] - 2026-12-24
 
 ### Added

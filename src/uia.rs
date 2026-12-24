@@ -5,11 +5,11 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Accessibility::{
-    AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement, IUIAutomationElementArray, TreeScope_Children,
+    AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationElement3, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement, IUIAutomationElementArray, TreeScope_Children,
     TreeScope_Descendants, TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId,
     UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
     UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
-    UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_SelectionItemIsSelectedPropertyId, UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalViewSizePropertyId, UIA_ScrollHorizontalViewSizePropertyId,
     UIA_LandmarkTypePropertyId, UIA_AriaRolePropertyId, UIA_CustomLandmarkTypeId, UIA_MainLandmarkTypeId, UIA_NavigationLandmarkTypeId, UIA_PROPERTY_ID, UIA_CONTROLTYPE_ID,
     UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId,
@@ -23,10 +23,10 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::Foundation::{BOOL, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GA_ROOT, GetAncestor, GetClassNameW, GetClientRect, GetWindowRect, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
+    EnumChildWindows, EnumWindows, GA_ROOT, GetWindowTextLengthW, IsWindowVisible, GetAncestor, GetClassNameW, GetClientRect, GetWindowRect, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
     WindowFromPoint,
 };
-use windows::core::{Result, VARIANT};
+use windows::core::{Interface, Result, VARIANT};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -180,6 +180,20 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
             }
             Ok(rects)
         };
+
+        // A right-click menu (Explorer's) is a window of its own, outside `hwnd`'s tree. While it is open
+        // a click anywhere else only closes it, so only its entries count. Menus opened from a menu bar
+        // (Notepad++) are in the tree, next to the bar; so are a right-click menu's submenus.
+        let mut right_click_menu = false;
+        let mut menu_entries = Vec::new();
+        for menu in untitled_windows().into_iter().filter(|&w| crate::window::pid_of(w) == app && class_of(w) == "#32768") {
+            let Ok(menu) = uia.ElementFromHandle(menu) else { continue };
+            right_click_menu |= !is_inside(&uia, &menu, &root);
+            menu_entries.extend(rects_from(find(&menu, &condition)?)?);
+        }
+        if right_click_menu && !menu_entries.is_empty() {
+            return Ok(menu_entries);
+        }
 
         // An open modal (a web dialog, or one an app draws inside its window): only its contents count.
         // The one on top holds the keyboard focus (modals trap it); after it, later in the tree is
@@ -431,6 +445,75 @@ pub fn scrolls_at(hwnd: HWND, at: POINT) -> bool {
     shows(hwnd, crate::window::pid_of(hwnd), at) && scrolling_parent().unwrap_or(false)
 }
 
+/// Picks "Move tab to new window" in the menu of the current Chrome tab. False when there is no such
+/// item or it is greyed out (the window's only tab): the menu is then still open.
+/// Not with key presses: with the item greyed out, its letter picks "Mute site".
+pub fn move_tab_to_new_window(hwnd: HWND) -> Result<bool> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let is_tab = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TabItemControlTypeId.0))?;
+        let is_selected = uia.CreatePropertyCondition(UIA_SelectionItemIsSelectedPropertyId, &VARIANT::from(true))?;
+        // Chrome's own tab, not a tab drawn by the page.
+        let is_chromes = uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &VARIANT::from("Tab"))?;
+        let current = uia.CreateAndCondition(&uia.CreateAndCondition(&is_tab, &is_selected)?, &is_chromes)?;
+        let tab = uia.ElementFromHandle(hwnd)?.FindFirst(TreeScope_Descendants, &current)?;
+        tab.cast::<IUIAutomationElement3>()?.ShowContextMenu()?;
+
+        // shortcut: English menu names only; in another language nothing moves, add its names if asked.
+        let Some((name, item)) = menu_item(&uia, hwnd, |name| name.starts_with("Move tab")) else { return Ok(false) };
+        if !item.CurrentIsEnabled()?.as_bool() {
+            return Ok(false);
+        }
+        let pick = |item: &IUIAutomationElement| item.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)?.Invoke();
+        if name.ends_with("new window") {
+            pick(&item)?;
+            return Ok(true);
+        }
+        // With other windows open, a submenu lists them after "New window".
+        item.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)?.Expand()?;
+        let Some((_, new_window)) = menu_item(&uia, hwnd, |name| name == "New window") else { return Ok(false) };
+        pick(&new_window)?;
+        Ok(true)
+    }
+}
+
+/// Waits for a menu of `hwnd`'s app to show an item whose name `wanted` accepts.
+fn menu_item(uia: &IUIAutomation, hwnd: HWND, wanted: impl Fn(&str) -> bool) -> Option<(String, IUIAutomationElement)> {
+    let app = crate::window::pid_of(hwnd);
+    let is_item = unsafe { uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_MenuItemControlTypeId.0)) }.ok()?;
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        for menu in untitled_windows().into_iter().filter(|&w| crate::window::pid_of(w) == app) {
+            let found = unsafe { uia.ElementFromHandle(menu).and_then(|m| m.FindAll(TreeScope_Descendants, &is_item)) };
+            let Ok(items) = found else { continue };
+            for i in 0..unsafe { items.Length() }.unwrap_or(0) {
+                let Ok(item) = (unsafe { items.GetElement(i) }) else { continue };
+                let name = unsafe { item.CurrentName() }.unwrap_or_default().to_string();
+                if wanted(&name) {
+                    return Some((name, item));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Visible top-level windows without a title: menus, not browser windows, whose pages are slow to read.
+fn untitled_windows() -> Vec<HWND> {
+    unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
+        unsafe {
+            if IsWindowVisible(hwnd).as_bool() && GetWindowTextLengthW(hwnd) == 0 {
+                (*(found.0 as *mut Vec<HWND>)).push(hwnd);
+            }
+        }
+        true.into()
+    }
+    let mut found: Vec<HWND> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(collect), LPARAM(&mut found as *mut _ as isize)) };
+    found
+}
+
 /// The smaller of a scroll area's visible percentages (vertical, horizontal): 100 = nothing to scroll.
 fn view_size(element: &IUIAutomationElement) -> f64 {
     let view = |id| unsafe { element.GetCachedPropertyValue(id) }.ok().and_then(|v| f64::try_from(&v).ok()).unwrap_or(100.0);
@@ -443,9 +526,7 @@ fn view_size(element: &IUIAutomationElement) -> f64 {
 fn wake_chromium(hwnd: HWND) -> Vec<(HWND, String)> {
     unsafe extern "system" fn ask(child: HWND, classes: LPARAM) -> BOOL {
         let classes = unsafe { &mut *(classes.0 as *mut Vec<(HWND, String)>) };
-        let mut class = [0u16; 64];
-        let len = unsafe { GetClassNameW(child, &mut class) } as usize;
-        let class = String::from_utf16_lossy(&class[..len]);
+        let class = class_of(child);
         if class == "Chrome_RenderWidgetHostHWND" {
             const OBJID_CLIENT: isize = -4;
             const UIA_ROOT_OBJECT_ID: isize = -25;
@@ -463,6 +544,12 @@ fn wake_chromium(hwnd: HWND) -> Vec<(HWND, String)> {
         let _ = EnumChildWindows(hwnd, Some(ask), LPARAM(&mut classes as *mut _ as isize));
     }
     classes
+}
+
+fn class_of(hwnd: HWND) -> String {
+    let mut class = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    String::from_utf16_lossy(&class[..len])
 }
 
 /// The part of `window` to search. Chrome can leave a background tab's page in the tree, marked as on
@@ -500,13 +587,21 @@ fn hit_at_center(uia: &IUIAutomation, element: &IUIAutomationElement) -> bool {
     unsafe {
         let Ok(r) = element.CurrentBoundingRectangle() else { return false };
         let Some(c) = center(r) else { return false };
-        let (Ok(walker), Ok(mut hit)) = (uia.RawViewWalker(), uia.ElementFromPoint(c)) else { return false };
+        uia.ElementFromPoint(c).is_ok_and(|hit| is_inside(uia, &hit, element))
+    }
+}
+
+/// True when `element` is `ancestor` or somewhere below it.
+fn is_inside(uia: &IUIAutomation, element: &IUIAutomationElement, ancestor: &IUIAutomationElement) -> bool {
+    unsafe {
+        let Ok(walker) = uia.RawViewWalker() else { return false };
+        let mut element = element.clone();
         for _ in 0..64 {
-            if uia.CompareElements(&hit, element).is_ok_and(|same| same.as_bool()) {
+            if uia.CompareElements(&element, ancestor).is_ok_and(|same| same.as_bool()) {
                 return true;
             }
-            let Ok(parent) = walker.GetParentElement(&hit) else { return false };
-            hit = parent;
+            let Ok(parent) = walker.GetParentElement(&element) else { return false };
+            element = parent;
         }
         false
     }

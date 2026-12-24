@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
@@ -45,10 +45,13 @@ const ID_OPEN: usize = 1;
 const ID_AUTOSTART: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_UPDATE: usize = 4;
+const ID_LIST: usize = 5;
 const PANEL_HIDE: usize = 0;
 const PANEL_SHOW: usize = 1;
 const PANEL_HIDE_NOW: usize = 2;
 const TIMER: usize = 1;
+const SETTINGS: PCWSTR = w!("Software\\ttncode\\chord");
+const SHOW_LIST: PCWSTR = w!("ShowList");
 const FRAME_MS: u32 = 15;
 
 /// What the panel shows: the app, the letters typed so far, and the chords that still match.
@@ -71,6 +74,8 @@ static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
 static HINTS: Mutex<(RECT, Vec<(POINT, String)>, String)> =
     Mutex::new((RECT { left: 0, top: 0, right: 0, bottom: 0 }, Vec::new(), String::new()));
 static VIEW: Mutex<View> = Mutex::new(View { app: String::new(), typed: String::new(), rows: Vec::new(), groups: Vec::new(), search: false, selected: None });
+/// The list was asked for (`//`) in this hold, though it is turned off.
+static LIST_ONCE: AtomicBool = AtomicBool::new(false);
 static CHORDS_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Explorer broadcasts this after it restarts; tray icons must be added again.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -160,6 +165,16 @@ pub fn start(chords_dir: PathBuf) {
 pub fn show(view: View) {
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = view;
     post(WM_PANEL, PANEL_SHOW);
+}
+
+/// Shows the list until chord mode starts again, even when it is turned off in the tray menu.
+pub fn list_once(on: bool) {
+    LIST_ONCE.store(on, Ordering::Relaxed);
+}
+
+/// A `repeat` chord runs while Space stays held: the list makes way for the app, the pill stays.
+pub fn show_running(view: View) {
+    if lists() { hide() } else { show(view) }
 }
 
 /// Hides the panel at once and waits until it's gone (before a hint scan, so it doesn't cover targets).
@@ -267,7 +282,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_PANEL => {
             match wparam.0 {
                 PANEL_SHOW => {
-                    if let Some((canvas, at)) = render_panel() {
+                    let search = VIEW.lock().unwrap_or_else(|e| e.into_inner()).search;
+                    if let Some((canvas, at)) = if lists() || search { render_panel() } else { render_pill() } {
                         layer_show(hwnd, canvas, at, style::APPEAR_MS, style::APPEAR_DROP);
                     }
                 }
@@ -430,12 +446,22 @@ fn motion() -> bool {
 
 /// Reads a Personalize value; true (light) when it's missing, as on older Windows.
 fn light_theme(value: PCWSTR) -> bool {
+    registry_flag(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), value)
+}
+
+/// False: the pill shows instead of the list.
+fn lists() -> bool {
+    LIST_ONCE.load(Ordering::Relaxed) || registry_flag(SETTINGS, SHOW_LIST)
+}
+
+/// A number in the user's registry as a flag; true when it's missing.
+fn registry_flag(key: PCWSTR, value: PCWSTR) -> bool {
     let mut data = 1u32;
     let mut size = size_of::<u32>() as u32;
     unsafe {
         let _ = RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            key,
             value,
             RRF_RT_REG_DWORD,
             None,
@@ -480,17 +506,65 @@ impl Drop for Fonts {
     }
 }
 
-/// Spotlight layout, centred near the top of the monitor the user is working on: the typed letters
-/// large in a header, then one row per chord with its keys in a keycap and the typed part in accent.
-fn render_panel() -> Option<(Canvas, POINT)> {
-    let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let colors = palette();
+/// The monitor the user is working on, and its area without the taskbar.
+fn work_area() -> (HMONITOR, RECT) {
     let monitor = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST) };
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     unsafe {
         let _ = GetMonitorInfoW(monitor, &mut info);
     }
-    let work = info.rcWork;
+    (monitor, info.rcWork)
+}
+
+/// The status shown when the list is turned off: the typed keys and what they run, or the app in front.
+/// At the bottom centre, away from the tabs, address bars and menus at the top.
+fn render_pill() -> Option<(Canvas, POINT)> {
+    let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let colors = palette();
+    let (monitor, work) = work_area();
+    let s = scale(monitor);
+    let mut fonts = Fonts(Vec::new());
+    let symbol = fonts.make(&["Segoe UI Symbol"], s(14), 400);
+    let mono = fonts.make(style::MONO_FONTS, s(14), 600);
+    let body = fonts.make(style::UI_FONTS, s(14), 400);
+
+    let label = if view.typed.is_empty() {
+        view.app.strip_suffix(".exe").unwrap_or(&view.app).to_string()
+    } else {
+        crate::config::status(&view.rows, &view.typed)
+    };
+    let ruler = Canvas::new(1, 1)?;
+    let (pad, icon_width, gap) = (s(14), s(22), s(10));
+    let keys_width = if view.typed.is_empty() { 0 } else { ruler.measure(&view.typed, mono) + gap };
+    let wanted = 2 * pad + icon_width + keys_width + ruler.measure(&label, body);
+    let (width, height) = (wanted.min(s(style::PANEL_WIDTH)).min(work.right - work.left - 2 * pad), s(style::PILL_HEIGHT));
+    let margin = s(style::SHADOW_BLUR) + s(style::SHADOW_DROP);
+
+    let mut canvas = Canvas::new(width + 2 * margin, height + 2 * margin)?;
+    let pill = RECT { left: margin, top: margin, right: margin + width, bottom: margin + height };
+    let inner = RECT { left: pill.left + 1, top: pill.top + 1, right: pill.right - 1, bottom: pill.bottom - 1 };
+    canvas.shadow(pill, height / 2, s(style::SHADOW_BLUR), s(style::SHADOW_DROP), colors.shadow);
+    canvas.round_rect(pill, height / 2, colors.border);
+    canvas.round_rect(inner, height / 2 - 1, colors.background);
+
+    let icon = RECT { left: pill.left + pad, right: pill.left + pad + icon_width, ..pill };
+    canvas.text(icon, "\u{2318}", symbol, colors.secondary, DT_LEFT | DT_VCENTER);
+    let keys = RECT { left: icon.right, right: pill.right - pad, ..pill };
+    canvas.text(keys, &view.typed, mono, colors.accent, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+    let name = RECT { left: keys.left + keys_width, ..keys };
+    canvas.text(name, &label, body, colors.text, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
+
+    let left = work.left + (work.right - work.left - width) / 2;
+    let top = work.bottom - s(style::PILL_BOTTOM) - height;
+    Some((canvas, POINT { x: left - margin, y: top - margin }))
+}
+
+/// Spotlight layout, centred near the top of the monitor the user is working on: the typed letters
+/// large in a header, then one row per chord with its keys in a keycap and the typed part in accent.
+fn render_panel() -> Option<(Canvas, POINT)> {
+    let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let colors = palette();
+    let (monitor, work) = work_area();
     let s = scale(monitor);
     let (pad, header, row, gap) = (s(style::PANEL_PADDING), s(style::HEADER_HEIGHT), s(style::ROW_HEIGHT), s(6));
     let width = s(style::PANEL_WIDTH).min(work.right - work.left - 2 * pad);
@@ -657,6 +731,8 @@ fn tray_menu(hwnd: HWND) {
         let autostart_flags = if autostart::enabled() { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, w!("Open chords folder"));
         let _ = AppendMenuW(menu, autostart_flags, ID_AUTOSTART, w!("Start with Windows"));
+        let list_flags = if registry_flag(SETTINGS, SHOW_LIST) { MF_STRING | MF_CHECKED } else { MF_STRING };
+        let _ = AppendMenuW(menu, list_flags, ID_LIST, w!("Show chord list"));
         let _ = AppendMenuW(menu, MF_STRING, ID_UPDATE, w!("Check for updates"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));
@@ -677,6 +753,13 @@ fn tray_menu(hwnd: HWND) {
                     if let Err(e) = autostart::set(!autostart::enabled(), dir) {
                         say!("  ! could not change Start with Windows: {e}");
                     }
+                }
+            }
+            ID_LIST => {
+                let show = u32::from(!registry_flag(SETTINGS, SHOW_LIST));
+                let data = Some(&show as *const u32 as *const _);
+                if let Err(e) = RegSetKeyValueW(HKEY_CURRENT_USER, SETTINGS, SHOW_LIST, REG_DWORD.0, data, 4).ok() {
+                    say!("  ! could not save Show chord list: {e}");
                 }
             }
             ID_UPDATE => crate::update::check_in_background(),

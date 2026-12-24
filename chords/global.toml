@@ -31,6 +31,7 @@ name = "Global"
 "/n" = { name = "Notelet", focus = "notelet.exe", launch = 'start "" "%LOCALAPPDATA%\Notelet\notelet.exe"' }
 "/ft" = { name = "Boost Focus Timer", focus = "boost-focus-timer.exe", launch = 'start "" "%LOCALAPPDATA%\Boost Focus Timer\boost-focus-timer.exe"' }
 "/e" = { name = "File Explorer (new window)", shortcut = "win+e" }
+"/ed" = { name = "File Explorer: Downloads", shell = "explorer shell:Downloads" }
 
 # Window layout on the monitor the window is on. Tap the last letter again for the next size
 # (/wh h h: left 1/2, 2/3, 1/3), or another letter to switch layout (/wh l: right half).
