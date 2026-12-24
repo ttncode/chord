@@ -283,12 +283,14 @@ pub fn hint_prefix(files: &[ChordFile], exe: &str, title: &str, chord: &str) -> 
 }
 
 /// The default chord files, built into the program so an update brings new chords.
-const DEFAULTS: [(&str, &str); 5] = [
+const DEFAULTS: [(&str, &str); 7] = [
     ("global.toml", include_str!("../chords/global.toml")),
     ("antigravity.toml", include_str!("../chords/antigravity.toml")),
     ("windows-terminal.toml", include_str!("../chords/windows-terminal.toml")),
     ("lazyvim.toml", include_str!("../chords/lazyvim.toml")),
     ("excel.toml", include_str!("../chords/excel.toml")),
+    ("chrome.toml", include_str!("../chords/chrome.toml")),
+    ("firefox.toml", include_str!("../chords/firefox.toml")),
 ];
 
 /// Remote desktop and VM windows: their own machine runs its own chord, and they sync Caps Lock

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `/td` duplicates the tab in Chrome, Firefox and Windows Terminal. In the browsers it opens the same address in a new tab, without its history.
+
 ## [0.8.1] - 2026-12-24
 
 ### Fixed

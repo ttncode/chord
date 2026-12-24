@@ -1,0 +1,6 @@
+name = "Chrome"
+app = "chrome.exe"
+
+[chords]
+# Chrome has no key for this: Alt+Enter in the address bar opens its page in a new tab.
+"/td" = { name = "Tab: duplicate", shortcut = "alt+d alt+enter" }
