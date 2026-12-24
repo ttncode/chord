@@ -46,11 +46,13 @@ use crate::config::{self, Action, Hint, Mouse};
 use crate::{hints, uia};
 use crate::panel;
 use crate::layout::Layout;
+use crate::link::Part;
+use crate::uia::Source;
 use crate::window;
 use crate::keys::{Key, parse_shortcut};
 use crate::machine::{Effect, Machine, Picked, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, AfterRepeat, after_repeat, step, glide_direction, glide_speed};
 
-/// Shows the whole list for the rest of the hold, when it is turned off in the tray menu.
+/// Shows the whole list for the rest of the hold.
 const LIST_CHORD: &str = "//";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CAPS: [Key; 1] = [Key { vk: VK_CAPITAL, extended: false }];
@@ -260,6 +262,8 @@ struct Hints {
     hint: Hint,
     /// Targets are scroll areas: each label sits where the pointer will go.
     areas: bool,
+    /// For `Mouse::Copy`: what each target copies.
+    sources: Vec<(hints::Rect, Source)>,
 }
 
 impl Hints {
@@ -271,8 +275,13 @@ impl Hints {
         // Electron apps (Postman, Antigravity) build their accessibility tree only once asked, and
         // drop it again after a while unused: a read can fail or come back empty while it rebuilds.
         let areas = std::cell::Cell::new(false);
-        let read = || {
+        let mut sources = Vec::new();
+        let mut read = || {
             areas.set(false);
+            if let Mouse::Copy(_) = kind {
+                sources = hints::to_copy(uia::copy_sources(hwnd, &exe_of(hwnd).unwrap_or_default())?);
+                return Ok(sources.iter().map(|&(r, _)| r).collect());
+            }
             if kind == Mouse::Point {
                 // Apps that scroll on their own report no scroll areas: label what's clickable instead,
                 // and the pane holding the picked element is the one the wheel scrolls.
@@ -295,7 +304,7 @@ impl Hints {
         let rects = match result {
             Ok(rects) if !rects.is_empty() => rects,
             Ok(_) => {
-                say!("  -> no clickable elements found");
+                say!("  -> nothing to label here");
                 return None;
             }
             Err(e) => {
@@ -320,7 +329,7 @@ impl Hints {
             rects = kept;
         };
         let targets = rects.into_iter().zip(labels).collect::<Vec<_>>();
-        Some(Self { key: key.to_string(), kind, area, targets, hint, areas })
+        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources })
     }
 
     fn show(&self, typed: &str) {
@@ -366,14 +375,54 @@ impl Hints {
                         *AIMED.lock().unwrap_or_else(|e| e.into_inner()) = Some((front.0 as isize, (x, y)));
                     }
                     Mouse::Hover => window::move_pointer(x, y),
+                    Mouse::Copy(part) => self.copy(r, part),
                     click => click_and_return(x, y, click),
                 }
             }
             None => say!("  -> no hint '{label}'"),
         }
     }
+
+    fn copy(&self, target: hints::Rect, part: Part) {
+        match self.sources.iter().find(|(r, _)| *r == target) {
+            Some((_, Source::Address(address))) => window::copy_link(address, part),
+            Some((_, Source::ShellItem(file))) => match uia::select(file) {
+                Ok(()) => window::copy_selected(part),
+                Err(e) => say!("  ! could not select the file: {e}"),
+            },
+            Some((_, Source::EditorItem)) => copy_from_editor(target, part),
+            None => {}
+        }
+    }
 }
 
+/// Copies through the right-click menu of the file at `row` in a VS Code app: only the app knows the
+/// path, which can be on another machine (WSL, SSH).
+fn copy_from_editor(row: hints::Rect, part: Part) {
+    let editor = unsafe { GetForegroundWindow() };
+    click_and_return((row.0 + row.2) / 2, (row.1 + row.3) / 2, Mouse::RightClick);
+    // shortcut: English menu names only; add other languages if asked.
+    let entry = if part == Part::RelativePath { "Copy Relative Path" } else { "Copy Path" };
+    let Some((x, y)) = uia::menu_entry_at(editor, entry) else {
+        send_combo(&ESC);
+        say!("  -> no \"{entry}\" in this item's menu");
+        return;
+    };
+    // VS Code ignores clicks on a menu that has just opened.
+    std::thread::sleep(MENU_READY);
+    let path = window::text_copied_by(|| click_and_return(x, y, Mouse::Click));
+    match path {
+        Some(path) if part == Part::Name => window::copy_link(&path, part),
+        Some(path) if part == Part::RelativePath => window::copy(&path.replace('\\', "/")),
+        Some(_) => {}
+        None => {
+            send_combo(&ESC);
+            say!("  -> the app copied nothing");
+        }
+    }
+}
+
+const MENU_READY: Duration = Duration::from_millis(250);
 const CLICK_WAIT: Duration = Duration::from_millis(100);
 /// From a label's click until the window is worth labelling again.
 const PICK_SETTLE: Duration = Duration::from_millis(250);
@@ -707,9 +756,13 @@ pub fn run(chords_dir: PathBuf) {
                 panel::hide();
                 let chord = picked.after(letters.as_str());
                 let hint_chord = session.as_ref().is_some_and(|s| s.hint_prefix(chord).is_some());
+                let copies = hints.as_ref().filter(|h| h.key == chord).and_then(|h| if let Mouse::Copy(part) = h.kind { Some(part) } else { None });
                 if chord.is_empty() || ran.take().is_some_and(|(typed, _)| typed == chord) {
                     // Already ran: a label once it was typed, a repeat chord while its letter was held.
                     // Or a label chord that found nothing to label.
+                } else if let Some(part) = copies {
+                    end_hints(&mut hints);
+                    window::copy_selected(part);
                 } else if !click_hint(&mut hints, chord) {
                     if hint_chord {
                         say!("  -> no labels on screen to pick from");
@@ -837,7 +890,7 @@ fn run_action(action: &Action) {
             std::thread::sleep(Duration::from_millis(50));
             send_combo(&shortcut("enter"));
         }
-        Action::CopyPath => window::copy_selected_paths(),
+        Action::CopyPath => window::copy_selected(Part::Path),
         Action::Shell(command) => run_shell(command),
         Action::Focus { exe, launch } => {
             if !window::focus_app(exe, exe_of) {

@@ -1,5 +1,6 @@
 //! Window focus, window layouts and mouse actions.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use std::sync::Mutex;
@@ -21,8 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindow, GetClassNameW, GetWindowLongW, GetWindowRect, GWL_EXSTYLE, IsZoomed, WS_EX_TOOLWINDOW, SW_HIDE, SW_MAXIMIZE, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, GetCursorPos, PostMessageW, SC_MOVE, WM_SYSCOMMAND,
 };
-use windows::Win32::Foundation::{E_FAIL, HANDLE};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::Foundation::{E_FAIL, HANDLE, HGLOBAL};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, CLSIDFromProgID, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPPARAMS, IDispatch,
@@ -30,6 +31,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Ole::GetActiveObject;
 use windows::core::{BSTR, GUID, Interface, PCWSTR, VARIANT, w};
 
+use crate::link::{self, Part};
 use crate::config::Mouse;
 use crate::layout::{self, Layout};
 
@@ -195,7 +197,7 @@ pub fn mouse(action: Mouse) {
             // After the press: the hook thread's `carrying` forgets a drag whose button is still up.
             CARRYING.store(down, Ordering::Relaxed);
         }
-        Mouse::Point | Mouse::Hover => {}
+        Mouse::Point | Mouse::Hover | Mouse::Copy(_) => {}
     }
 }
 
@@ -262,42 +264,105 @@ fn explorer_selection() -> windows::core::Result<Vec<String>> {
                 continue;
             }
             // shortcut: Windows 11 lists each tab of the window; the first one counts, find the active tab if asked.
-            let view = object(&dispatch(&window, w!("Document"), DISPATCH_PROPERTYGET, &mut [])?)?;
-            let selected = object(&dispatch(&view, w!("SelectedItems"), DISPATCH_METHOD, &mut [])?)?;
-            return each(&selected)?
-                .iter()
-                .map(|file| Ok(BSTR::try_from(&dispatch(file, w!("Path"), DISPATCH_PROPERTYGET, &mut [])?)?.to_string()))
-                .collect();
+            return selected_in(&window);
         }
     }
     Ok(Vec::new())
 }
 
-/// Copies the paths of the files selected in Explorer, one per line.
-pub fn copy_selected_paths() {
+unsafe fn selected_in(window: &IDispatch) -> windows::core::Result<Vec<String>> {
+    unsafe {
+        let view = object(&dispatch(window, w!("Document"), DISPATCH_PROPERTYGET, &mut [])?)?;
+        let selected = object(&dispatch(&view, w!("SelectedItems"), DISPATCH_METHOD, &mut [])?)?;
+        each(&selected)?
+            .iter()
+            .map(|file| Ok(BSTR::try_from(&dispatch(file, w!("Path"), DISPATCH_PROPERTYGET, &mut [])?)?.to_string()))
+            .collect()
+    }
+}
+
+/// Copies `part` of the paths of the files selected in Explorer, one per line.
+pub fn copy_selected(part: Part) {
     match explorer_selection() {
         Ok(paths) if paths.is_empty() => say!("  -> no file selected in File Explorer"),
         Ok(paths) => {
-            if let Err(e) = copy_text(&paths.join("\r\n")) {
-                say!("  ! could not copy the path: {e}");
-            }
+            let copied: Vec<String> = paths.iter().map(|path| link::copied(path, part, project_folder)).collect();
+            copy(&copied.join("\r\n"));
         }
         Err(e) => say!("  ! could not read File Explorer's selection: {e}"),
     }
 }
 
+/// Copies `part` of a link's address or a file's path.
+pub fn copy_link(link: &str, part: Part) {
+    copy(&link::copied(link, part, project_folder));
+}
+
+/// The nearest folder around `path` (or `path` itself) that holds a Git repository.
+fn project_folder(path: &str) -> Option<String> {
+    let folder = Path::new(path).ancestors().find(|folder| folder.join(".git").exists())?;
+    folder.to_str().map(str::to_string)
+}
+
+pub fn copy(text: &str) {
+    if let Err(e) = copy_text(text) {
+        say!("  ! could not copy: {e}");
+    }
+}
+
+const CF_UNICODETEXT: u32 = 13;
+
 fn copy_text(text: &str) -> windows::core::Result<()> {
-    const CF_UNICODETEXT: u32 = 13;
     let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe {
         let memory = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2)?;
         std::ptr::copy_nonoverlapping(wide.as_ptr(), GlobalLock(memory).cast(), wide.len());
         let _ = GlobalUnlock(memory);
-        OpenClipboard(HWND::default())?;
+        open_clipboard()?;
         // Windows owns the memory from here on.
         let copied = EmptyClipboard().and_then(|()| SetClipboardData(CF_UNICODETEXT, HANDLE(memory.0)).map(|_| ()));
         let _ = CloseClipboard();
         copied
+    }
+}
+
+/// Another program (a clipboard history) can hold the clipboard for a moment.
+fn open_clipboard() -> windows::core::Result<()> {
+    let mut opened = Ok(());
+    for _ in 0..10 {
+        opened = unsafe { OpenClipboard(HWND::default()) };
+        if opened.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    opened
+}
+
+/// The text `copying` puts on the clipboard, once the app in front has done so.
+pub fn text_copied_by(copying: impl FnOnce()) -> Option<String> {
+    let before = unsafe { GetClipboardSequenceNumber() };
+    copying();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(20));
+        if unsafe { GetClipboardSequenceNumber() } != before {
+            return clipboard_text();
+        }
+    }
+    None
+}
+
+fn clipboard_text() -> Option<String> {
+    open_clipboard().ok()?;
+    unsafe {
+        let text = GetClipboardData(CF_UNICODETEXT).ok().and_then(|memory| {
+            let memory = HGLOBAL(memory.0);
+            let text = PCWSTR(GlobalLock(memory).cast()).to_string().ok();
+            let _ = GlobalUnlock(memory);
+            text
+        });
+        let _ = CloseClipboard();
+        text
     }
 }
 

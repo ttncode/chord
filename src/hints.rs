@@ -157,6 +157,15 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     kept
 }
 
+/// Files and links to copy from, top-left first.
+pub fn to_copy<T>(mut found: Vec<(Rect, T)>) -> Vec<(Rect, T)> {
+    found.retain(|(r, _)| r.2 - r.0 >= MIN_SIDE && r.3 - r.1 >= MIN_SIDE);
+    found.sort_by_key(|(r, _)| (r.1, r.0));
+    found.dedup_by_key(|(r, _)| *r);
+    found.truncate(MAX_LABELS);
+    found
+}
+
 /// `rects` (in label order) without those whose label, of the size in `sizes`, would cover an
 /// earlier kept one's while the two elements overlap too: parts of one thing reported twice.
 /// Labels that touch on neighbouring buttons stay.

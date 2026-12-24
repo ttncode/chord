@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `cpa`, `cpr` and `cpf` label the files and links on view and copy the picked one's full path or address, its path inside the project (the folder with `.git`) or site, or its name. They work on files in File Explorer and in Antigravity's file list, and on links in browsers and other apps that report them. In File Explorer, releasing Space without a label copies the selected files. For your own chords: `hints = "copy-path"`, `"copy-relative-path"` or `"copy-name"`.
+
+### Changed
+
+- The small pill now always shows while you type a chord; `//` opens the full list for that hold, and search (`Tab`) still shows it. Tray menu → **Show chord list** is gone.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

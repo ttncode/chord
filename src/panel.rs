@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW, RegSetKeyValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{
@@ -45,13 +45,10 @@ const ID_OPEN: usize = 1;
 const ID_AUTOSTART: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_UPDATE: usize = 4;
-const ID_LIST: usize = 5;
 const PANEL_HIDE: usize = 0;
 const PANEL_SHOW: usize = 1;
 const PANEL_HIDE_NOW: usize = 2;
 const TIMER: usize = 1;
-const SETTINGS: PCWSTR = w!("Software\\ttncode\\chord");
-const SHOW_LIST: PCWSTR = w!("ShowList");
 const FRAME_MS: u32 = 15;
 
 /// What the panel shows: the app, the letters typed so far, and the chords that still match.
@@ -74,8 +71,8 @@ static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
 static HINTS: Mutex<(RECT, Vec<(POINT, String)>, String)> =
     Mutex::new((RECT { left: 0, top: 0, right: 0, bottom: 0 }, Vec::new(), String::new()));
 static VIEW: Mutex<View> = Mutex::new(View { app: String::new(), typed: String::new(), rows: Vec::new(), groups: Vec::new(), search: false, selected: None });
-/// The list was asked for (`//`) in this hold, though it is turned off.
-static LIST_ONCE: AtomicBool = AtomicBool::new(false);
+/// The list was asked for (`//`) in this hold; otherwise the pill shows.
+static LISTS: AtomicBool = AtomicBool::new(false);
 static CHORDS_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// Explorer broadcasts this after it restarts; tray icons must be added again.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -167,14 +164,14 @@ pub fn show(view: View) {
     post(WM_PANEL, PANEL_SHOW);
 }
 
-/// Shows the list until chord mode starts again, even when it is turned off in the tray menu.
+/// Shows the list instead of the pill until chord mode starts again.
 pub fn list_once(on: bool) {
-    LIST_ONCE.store(on, Ordering::Relaxed);
+    LISTS.store(on, Ordering::Relaxed);
 }
 
 /// A `repeat` chord runs while Space stays held: the list makes way for the app, the pill stays.
 pub fn show_running(view: View) {
-    if lists() { hide() } else { show(view) }
+    if LISTS.load(Ordering::Relaxed) { hide() } else { show(view) }
 }
 
 /// Hides the panel at once and waits until it's gone (before a hint scan, so it doesn't cover targets).
@@ -283,7 +280,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match wparam.0 {
                 PANEL_SHOW => {
                     let search = VIEW.lock().unwrap_or_else(|e| e.into_inner()).search;
-                    if let Some((canvas, at)) = if lists() || search { render_panel() } else { render_pill() } {
+                    if let Some((canvas, at)) = if LISTS.load(Ordering::Relaxed) || search { render_panel() } else { render_pill() } {
                         layer_show(hwnd, canvas, at, style::APPEAR_MS, style::APPEAR_DROP);
                     }
                 }
@@ -446,22 +443,12 @@ fn motion() -> bool {
 
 /// Reads a Personalize value; true (light) when it's missing, as on older Windows.
 fn light_theme(value: PCWSTR) -> bool {
-    registry_flag(w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), value)
-}
-
-/// False: the pill shows instead of the list.
-fn lists() -> bool {
-    LIST_ONCE.load(Ordering::Relaxed) || registry_flag(SETTINGS, SHOW_LIST)
-}
-
-/// A number in the user's registry as a flag; true when it's missing.
-fn registry_flag(key: PCWSTR, value: PCWSTR) -> bool {
     let mut data = 1u32;
     let mut size = size_of::<u32>() as u32;
     unsafe {
         let _ = RegGetValueW(
             HKEY_CURRENT_USER,
-            key,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
             value,
             RRF_RT_REG_DWORD,
             None,
@@ -516,7 +503,7 @@ fn work_area() -> (HMONITOR, RECT) {
     (monitor, info.rcWork)
 }
 
-/// The status shown when the list is turned off: the typed keys and what they run, or the app in front.
+/// The status shown until `//` asks for the list: the typed keys and what they run, or the app in front.
 /// At the bottom centre, away from the tabs, address bars and menus at the top.
 fn render_pill() -> Option<(Canvas, POINT)> {
     let view = VIEW.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -731,8 +718,6 @@ fn tray_menu(hwnd: HWND) {
         let autostart_flags = if autostart::enabled() { MF_STRING | MF_CHECKED } else { MF_STRING };
         let _ = AppendMenuW(menu, MF_STRING, ID_OPEN, w!("Open chords folder"));
         let _ = AppendMenuW(menu, autostart_flags, ID_AUTOSTART, w!("Start with Windows"));
-        let list_flags = if registry_flag(SETTINGS, SHOW_LIST) { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let _ = AppendMenuW(menu, list_flags, ID_LIST, w!("Show chord list"));
         let _ = AppendMenuW(menu, MF_STRING, ID_UPDATE, w!("Check for updates"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit"));
@@ -753,13 +738,6 @@ fn tray_menu(hwnd: HWND) {
                     if let Err(e) = autostart::set(!autostart::enabled(), dir) {
                         say!("  ! could not change Start with Windows: {e}");
                     }
-                }
-            }
-            ID_LIST => {
-                let show = u32::from(!registry_flag(SETTINGS, SHOW_LIST));
-                let data = Some(&show as *const u32 as *const _);
-                if let Err(e) = RegSetKeyValueW(HKEY_CURRENT_USER, SETTINGS, SHOW_LIST, REG_DWORD.0, data, 4).ok() {
-                    say!("  ! could not save Show chord list: {e}");
                 }
             }
             ID_UPDATE => crate::update::check_in_background(),

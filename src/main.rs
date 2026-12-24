@@ -18,6 +18,7 @@ mod config;
 mod hints;
 mod keys;
 mod layout;
+mod link;
 mod machine;
 mod style;
 mod update;

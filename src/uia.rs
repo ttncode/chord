@@ -5,11 +5,11 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Accessibility::{
-    AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationElement3, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement, IUIAutomationElementArray, TreeScope_Children,
+    AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationElement3, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement, IUIAutomationElementArray, TreeScope_Children,
     TreeScope_Descendants, TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId,
     UIA_IsExpandCollapsePatternAvailablePropertyId, UIA_IsInvokePatternAvailablePropertyId,
     UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
-    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_SelectionItemIsSelectedPropertyId, UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
+    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_SelectionItemPatternId, UIA_ValueValuePropertyId, UIA_LegacyIAccessibleValuePropertyId, UIA_SelectionItemIsSelectedPropertyId, UIA_IsDialogPropertyId, UIA_WindowIsModalPropertyId, UIA_IsTogglePatternAvailablePropertyId, UIA_IsScrollPatternAvailablePropertyId,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalViewSizePropertyId, UIA_ScrollHorizontalViewSizePropertyId,
     UIA_LandmarkTypePropertyId, UIA_AriaRolePropertyId, UIA_CustomLandmarkTypeId, UIA_MainLandmarkTypeId, UIA_NavigationLandmarkTypeId, UIA_PROPERTY_ID, UIA_CONTROLTYPE_ID,
     UIA_ButtonControlTypeId, UIA_SplitButtonControlTypeId, UIA_HyperlinkControlTypeId, UIA_MenuItemControlTypeId,
@@ -445,6 +445,95 @@ pub fn scrolls_at(hwnd: HWND, at: POINT) -> bool {
     shows(hwnd, crate::window::pid_of(hwnd), at) && scrolling_parent().unwrap_or(false)
 }
 
+/// Where the path or address of something to copy comes from.
+pub enum Source {
+    Address(String),
+    /// A file in Explorer: only its folder's window knows the path, once it is selected.
+    ShellItem(IUIAutomationElement),
+    /// A file in a VS Code app's list: its right-click menu copies the path.
+    EditorItem,
+}
+
+/// Based on VS Code, with its "Copy Path" and "Copy Relative Path" menu entries.
+const EDITORS: [&str; 2] = ["antigravity ide.exe", "code.exe"];
+
+/// Files and links on view in `hwnd`, a window of `exe`.
+pub fn copy_sources(hwnd: HWND, exe: &str) -> Result<Vec<(Rect, Source)>> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+        let child_windows = wake_chromium(hwnd);
+        let root = uia.ElementFromHandle(hwnd)?;
+        let _ = root.FindAll(TreeScope_Children, &uia.CreateTrueCondition()?);
+        let in_view = in_view(&uia, &root)?;
+
+        let cache = uia.CreateCacheRequest()?;
+        for id in [UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId, UIA_ValueValuePropertyId, UIA_LegacyIAccessibleValuePropertyId] {
+            cache.AddProperty(id)?;
+        }
+        let of_kind = |kind: UIA_CONTROLTYPE_ID| uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0));
+        let mut wanted = of_kind(UIA_HyperlinkControlTypeId)?;
+        if exe == "explorer.exe" {
+            wanted = uia.CreateOrCondition(&wanted, &of_kind(UIA_ListItemControlTypeId)?)?;
+        } else if EDITORS.contains(&exe) {
+            wanted = uia.CreateOrCondition(&wanted, &of_kind(UIA_TreeItemControlTypeId)?)?;
+        }
+        let not_offscreen = uia.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?;
+        let condition = uia.CreateAndCondition(&wanted, &not_offscreen)?;
+
+        let app = crate::window::pid_of(hwnd);
+        let window = client_area(hwnd)?;
+        let sources_in = |scope: &IUIAutomationElement| -> Result<Vec<(Rect, Source)>> {
+            let found = scope.FindAllBuildCache(TreeScope_Descendants, &condition, &cache)?;
+            let mut sources = Vec::new();
+            for i in 0..found.Length()? {
+                let Ok(element) = found.GetElement(i) else { continue };
+                let Ok(rect) = element.CachedBoundingRectangle() else { continue };
+                let (left, top, right, bottom) = crate::hints::cut((rect.left, rect.top, rect.right, rect.bottom), window);
+                if !center(RECT { left, top, right, bottom }).is_some_and(|c| shows(hwnd, app, c)) {
+                    continue;
+                }
+                let kind = element.CachedControlType().unwrap_or_default();
+                let source = if kind == UIA_ListItemControlTypeId {
+                    Source::ShellItem(element)
+                } else if kind == UIA_TreeItemControlTypeId {
+                    Source::EditorItem
+                } else {
+                    // Firefox gives a link's address only through the older of the two.
+                    let value = |id| element.GetCachedPropertyValue(id).map(|v| v.to_string()).unwrap_or_default();
+                    let addresses = [value(UIA_ValueValuePropertyId), value(UIA_LegacyIAccessibleValuePropertyId)];
+                    let Some(address) = addresses.into_iter().find(|v| crate::link::is_address(v)) else { continue };
+                    Source::Address(address)
+                };
+                sources.push(((left, top, right, bottom), source));
+            }
+            Ok(sources)
+        };
+        let mut sources = sources_in(&in_view)?;
+        for (page, class) in &child_windows {
+            if sources.is_empty() && class == "Chrome_RenderWidgetHostHWND" {
+                sources = sources_in(&uia.ElementFromHandle(*page)?)?;
+            }
+        }
+        Ok(sources)
+    }
+}
+
+/// Selects a file without clicking it: a second click on a selected name starts renaming it.
+pub fn select(file: &IUIAutomationElement) -> Result<()> {
+    unsafe { file.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?.Select() }
+}
+
+/// The middle of the entry called `name` in the menu open in `hwnd`'s app, drawn in the page or not.
+/// VS Code apps add the shortcut: "Copy Path Shift+Alt+C".
+pub fn menu_entry_at(hwnd: HWND, name: &str) -> Option<(i32, i32)> {
+    unsafe {
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let (_, entry) = menu_item(&uia, hwnd, true, |entry| entry == name || entry.starts_with(&format!("{name} ")))?;
+        center(entry.CurrentBoundingRectangle().ok()?).map(|c| (c.x, c.y))
+    }
+}
+
 /// Picks "Move tab to new window" in the menu of the current Chrome tab. False when there is no such
 /// item or it is greyed out (the window's only tab): the menu is then still open.
 /// Not with key presses: with the item greyed out, its letter picks "Mute site".
@@ -461,7 +550,7 @@ pub fn move_tab_to_new_window(hwnd: HWND) -> Result<bool> {
         tab.cast::<IUIAutomationElement3>()?.ShowContextMenu()?;
 
         // shortcut: English menu names only; in another language nothing moves, add its names if asked.
-        let Some((name, item)) = menu_item(&uia, hwnd, |name| name.starts_with("Move tab")) else { return Ok(false) };
+        let Some((name, item)) = menu_item(&uia, hwnd, false, |name| name.starts_with("Move tab")) else { return Ok(false) };
         if !item.CurrentIsEnabled()?.as_bool() {
             return Ok(false);
         }
@@ -472,19 +561,20 @@ pub fn move_tab_to_new_window(hwnd: HWND) -> Result<bool> {
         }
         // With other windows open, a submenu lists them after "New window".
         item.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)?.Expand()?;
-        let Some((_, new_window)) = menu_item(&uia, hwnd, |name| name == "New window") else { return Ok(false) };
+        let Some((_, new_window)) = menu_item(&uia, hwnd, false, |name| name == "New window") else { return Ok(false) };
         pick(&new_window)?;
         Ok(true)
     }
 }
 
-/// Waits for a menu of `hwnd`'s app to show an item whose name `wanted` accepts.
-fn menu_item(uia: &IUIAutomation, hwnd: HWND, wanted: impl Fn(&str) -> bool) -> Option<(String, IUIAutomationElement)> {
+/// Waits for a menu of `hwnd`'s app to show an item whose name `wanted` accepts. `in_page`: the app may
+/// draw its menus inside `hwnd` itself.
+fn menu_item(uia: &IUIAutomation, hwnd: HWND, in_page: bool, wanted: impl Fn(&str) -> bool) -> Option<(String, IUIAutomationElement)> {
     let app = crate::window::pid_of(hwnd);
     let is_item = unsafe { uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_MenuItemControlTypeId.0)) }.ok()?;
     for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(50));
-        for menu in untitled_windows().into_iter().filter(|&w| crate::window::pid_of(w) == app) {
+        for menu in untitled_windows().into_iter().filter(|&w| crate::window::pid_of(w) == app).chain(in_page.then_some(hwnd)) {
             let found = unsafe { uia.ElementFromHandle(menu).and_then(|m| m.FindAll(TreeScope_Descendants, &is_item)) };
             let Ok(items) = found else { continue };
             for i in 0..unsafe { items.Length() }.unwrap_or(0) {

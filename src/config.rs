@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use crate::keys::{Combo, parse_shortcut};
 use crate::layout::{self, Layout};
+use crate::link::Part;
 use crate::machine::CHORD_CHARS;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +51,8 @@ pub enum Mouse {
     Hover,
     /// Presses the left button and keeps it down; run again to let go (drag and drop).
     Drag,
+    /// Copies this part of the picked file's path or link's address.
+    Copy(Part),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -468,7 +471,10 @@ fn parse_chord(key: &str, value: &toml::Value) -> Result<(Chord, Option<regex::R
                     "scroll" => Mouse::Point,
                     "drag" => Mouse::Drag,
                     "hover" => Mouse::Hover,
-                    other => return Err(format!("hints \"{other}\" must be click, right-click, double-click, middle-click, scroll, drag or hover")),
+                    "copy-path" => Mouse::Copy(Part::Path),
+                    "copy-relative-path" => Mouse::Copy(Part::RelativePath),
+                    "copy-name" => Mouse::Copy(Part::Name),
+                    other => return Err(format!("hints \"{other}\" must be click, right-click, double-click, middle-click, scroll, drag, hover, copy-path, copy-relative-path or copy-name")),
                 };
                 actions.push(Action::Hints(Hint { click, taskbar: false }));
             }
@@ -833,6 +839,8 @@ mod tests {
         assert_eq!(f.chords["="].action, Action::Hints(Hint { click: Mouse::Drag, taskbar: false }));
         let f = global(r#""/mo" = { name = "Hover", hints = "hover" }"#);
         assert_eq!(f.chords["/mo"].action, Action::Hints(Hint { click: Mouse::Hover, taskbar: false }));
+        let copies = |chord: &str| hint_prefix(&defaults(), "chrome.exe", "", chord);
+        assert_eq!(copies("cpras"), Some((3, Hint { click: Mouse::Copy(Part::RelativePath), taskbar: false })));
     }
 
     #[test]

@@ -14,6 +14,12 @@ name = "Global"
 "/t" = "Tab"
 
 [chords]
+# Labels files (File Explorer, Antigravity) and links; released without a label in File
+# Explorer, these copy the selected files. The label starts at once, so no app can use a longer chord.
+cpa = { name = "Copy: full path or link (labels)", hints = "copy-path" }
+cpr = { name = "Copy: path in the project or site (labels)", hints = "copy-relative-path" }
+cpf = { name = "Copy: file name (labels)", hints = "copy-name" }
+
 # Apps
 "/a" = { name = "Antigravity", focus = "antigravity ide.exe", launch = 'start "" "%LOCALAPPDATA%\Programs\Antigravity IDE\Antigravity IDE.exe"' }
 "/t" = { name = "Windows Terminal", focus = "windowsterminal.exe", launch = "wt" }
