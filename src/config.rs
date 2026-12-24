@@ -254,6 +254,12 @@ pub fn listed(chords: &[(String, String)], groups: &[(String, String)], buffer: 
     (rows, groups)
 }
 
+/// True when a chord starts with `buffer`: more letters can still finish it. Unlike `listed`, letters
+/// past a pattern's literal part don't count.
+pub fn continues(chords: &[(String, String)], buffer: &str) -> bool {
+    chords.iter().any(|(chord, _)| chord.split('(').next().is_some_and(|literal| literal.starts_with(buffer)))
+}
+
 /// The `(chord, name)` rows where every word of `query` is in the chord or its name, ignoring case.
 pub fn search(chords: &[(String, String)], query: &str) -> Vec<(String, String)> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
@@ -523,6 +529,13 @@ mod tests {
         // A pattern chord stays while the typed letters run past its literal part.
         assert_eq!(listed(&chords, &groups, "w12"), (vec![row("w(\\d+)")], vec![]));
         assert_eq!(listed(&chords, &groups, "q"), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_chord_continues_only_while_a_longer_one_fits() {
+        let chords = [("jx".to_string(), String::new()), ("(\\d+)g".to_string(), String::new())];
+        assert!(continues(&chords, "jx"));
+        assert!(!continues(&chords, "j;"));
     }
 
     #[test]

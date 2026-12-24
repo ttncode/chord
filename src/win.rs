@@ -48,7 +48,7 @@ use crate::panel;
 use crate::layout::Layout;
 use crate::window;
 use crate::keys::{Key, parse_shortcut};
-use crate::machine::{Effect, Machine, Picked, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, repeat_candidate, step, glide_direction, glide_speed};
+use crate::machine::{Effect, Machine, Picked, STORM_MAX, STALE_MS, STORM_WINDOW_MS, Storm, VK_CAPITAL, VK_ESCAPE, VK_LCONTROL, VK_RCONTROL, VK_SPACE, AfterRepeat, after_repeat, step, glide_direction, glide_speed};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CAPS: [Key; 1] = [Key { vk: VK_CAPITAL, extended: false }];
@@ -144,6 +144,11 @@ impl Session {
     fn search_view(&self, query: &str, selected: Option<usize>) -> panel::View {
         let rows = config::search(&self.chords, query);
         panel::View { app: self.app.clone(), typed: query.to_string(), rows, groups: Vec::new(), search: true, selected }
+    }
+
+    fn after_repeat(&self, ran: &Option<(String, String)>, buffer: &str) -> Option<AfterRepeat> {
+        let ran = ran.as_ref().map(|(typed, chord)| (typed.as_str(), chord.as_str()));
+        after_repeat(ran, buffer, |c| self.repeat_action(c).is_some(), |b| config::continues(&self.chords, b))
     }
 
     /// The action of `chord` if it is a `repeat` chord here.
@@ -334,6 +339,11 @@ impl Hints {
         hints::spot(r, &self.targets.iter().map(|&(r, _)| r).collect::<Vec<_>>())
     }
 
+    /// Labels are letters only: a symbol typed on them starts another chord (`;` then `'`).
+    fn starts_other_chord(&self, typed: &str) -> bool {
+        typed.ends_with(|c: char| c.is_ascii_punctuation())
+    }
+
     fn has(&self, label: &str) -> bool {
         self.targets.iter().any(|(_, l)| l == label)
     }
@@ -406,6 +416,8 @@ pub fn run(chords_dir: PathBuf) {
     say!("  Emergency exit: Ctrl + Space + Esc (or Ctrl+C here).");
 
     let mut session: Option<Session> = None;
+    // Something ran since `session` was read: another window may be in front, with other chords.
+    let mut acted = false;
     let mut hints: Option<Hints> = None;
     let mut buffer = String::new();
     let mut picked = Picked::default();
@@ -481,6 +493,7 @@ pub fn run(chords_dir: PathBuf) {
                 let s = Session::start(&chords_dir);
                 panel::show(s.view(""));
                 session = Some(s);
+                acted = false;
                 show("");
             }
             Effect::Show(chord) | Effect::Erase(chord) => {
@@ -496,7 +509,14 @@ pub fn run(chords_dir: PathBuf) {
                             picked.pick();
                             buffer.clear();
                             ran = None;
+                            acted = true;
                             continue;
+                        }
+                        Some(typed) if typed_letter && h.starts_other_chord(typed) => {
+                            end_hints(&mut hints);
+                            picked.restart();
+                            buffer = picked.after(chord.as_str()).to_string();
+                            show(&buffer);
                         }
                         Some(typed) => {
                             h.show(typed);
@@ -505,12 +525,22 @@ pub fn run(chords_dir: PathBuf) {
                         None => end_hints(&mut hints),
                     }
                 }
-                // The pick may have opened another window or app.
-                if typed_letter && buffer.len() == 1 && chord.as_str().len() > 1 {
+                let next = session.as_ref().filter(|_| typed_letter).and_then(|s| s.after_repeat(&ran, &buffer));
+                if next == Some(AfterRepeat::NewChord) {
+                    picked.restart();
+                    buffer = picked.after(chord.as_str()).to_string();
+                    ran = None;
+                    show(&buffer);
+                }
+                if typed_letter && buffer.len() == 1 && acted {
                     session = Some(Session::start(&chords_dir));
+                    acted = false;
                 }
                 let Some(s) = &session else { continue };
-                let candidate = repeat_candidate(ran.as_ref().map(|(t, c)| (t.as_str(), c.as_str())), &buffer);
+                let candidate = match next {
+                    Some(AfterRepeat::Rerun(chord)) => chord,
+                    _ => buffer.clone(),
+                };
                 if let Some(action) = s.repeat_action(&candidate).filter(|_| typed_letter) {
                     panel::hide();
                     // Tap only: a held key would flicker the window through every frame of its layout.
@@ -521,11 +551,21 @@ pub fn run(chords_dir: PathBuf) {
                         held = Some(Held::start(&candidate, action));
                     }
                     ran = Some((buffer.clone(), candidate));
+                    acted = true;
                     continue;
                 }
                 // Exactly a hint chord: show its labels.
                 hints = match s.hint_prefix(&buffer) {
-                    Some((len, kind)) if len == buffer.len() => open_hints(&buffer, "", kind),
+                    Some((len, kind)) if len == buffer.len() => {
+                        let opened = open_hints(&buffer, "", kind);
+                        if opened.is_none() {
+                            // Nothing to pick: `/ms` then `j` still scrolls, and Caps Lock looks again.
+                            last_pick = Some((kind, Instant::now()));
+                            picked.pick();
+                            buffer.clear();
+                        }
+                        opened
+                    }
                     _ => None,
                 };
                 if hints.is_none() {
@@ -534,16 +574,32 @@ pub fn run(chords_dir: PathBuf) {
             }
             Effect::FireKeep(letters) => {
                 let letters = letters.as_str();
-                let chord = match &kept {
+                let mut chord = match &kept {
                     Some((raw, chord)) if picked.is_empty() && raw == letters => chord.clone(),
                     _ => picked.after(letters).to_string(),
                 };
-                kept = Some((letters.to_string(), chord.clone()));
+                acted = true;
                 // A Caps tap ran (and cleared) the typed letters; Shift + letter keeps them.
                 if chord == buffer {
+                    // `jj` ran `j` twice: Caps runs `j` again.
+                    if let Some((_, repeated)) = ran.take().filter(|(typed, _)| *typed == chord) {
+                        chord = repeated;
+                    }
                     buffer.clear();
                     picked = Picked::default();
+                } else {
+                    match session.as_ref().and_then(|s| s.after_repeat(&ran, &chord)) {
+                        Some(AfterRepeat::Rerun(swapped)) => chord = swapped,
+                        Some(AfterRepeat::NewChord) => {
+                            chord = chord.split_off(buffer.len());
+                            buffer.clear();
+                            picked.pick();
+                            ran = None;
+                        }
+                        None => {}
+                    }
                 }
+                kept = Some((letters.to_string(), chord.clone()));
                 let Some(s) = &session else { continue };
                 if let (true, Some((hint, at))) = (chord.is_empty(), last_pick) {
                     // The click may still be changing the window.
@@ -633,6 +689,7 @@ pub fn run(chords_dir: PathBuf) {
                 let hint_chord = session.as_ref().is_some_and(|s| s.hint_prefix(chord).is_some());
                 if chord.is_empty() || ran.take().is_some_and(|(typed, _)| typed == chord) {
                     // Already ran: a label once it was typed, a repeat chord while its letter was held.
+                    // Or a label chord that found nothing to label.
                 } else if !click_hint(&mut hints, chord) {
                     if hint_chord {
                         say!("  -> no labels on screen to pick from");

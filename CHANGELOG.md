@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- After a `repeat` chord, a letter it can't use starts a new chord with Space still held: `jj;` scrolls and shows labels, `jj/tj` scrolls and switches tab, `/tj;` labels the new tab. Before, nothing happened until Space was let go. `Shift` + letter works the same way.
+- `Caps Lock` after `jj` scrolls once more instead of looking for a chord `jj`.
+- With labels up, another label chord takes over: `;` then `'` shows right-click labels.
+- When a label chord finds nothing to label, the next letters start a new chord, so `/ms` then `j` still scrolls, and `Caps Lock` looks for labels again.
+- After a chord run with `Caps Lock` or a `repeat` chord brings another app to the front, the next chord in the same hold uses that app's chords.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

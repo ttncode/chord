@@ -456,24 +456,41 @@ pub fn first_shown(selected: Option<usize>, room: usize) -> usize {
     }
 }
 
-/// The chord to try after `buffer` grew by one letter. `ran` is (typed letters, chord) of the last
-/// `repeat` chord run: one more letter re-runs that chord with its last letter swapped for the new
-/// one, so `j j k` scrolls down, down, up instead of looking up `jj` and `jjk`. A full buffer
-/// drops its first letter for the new one, so `typed` minus its first letter counts too.
-pub fn repeat_candidate(ran: Option<(&str, &str)>, buffer: &str) -> String {
-    if let (Some((typed, chord)), Some(letter)) = (ran, buffer.chars().last()) {
-        let kept = &buffer[..buffer.len() - letter.len_utf8()];
-        if kept == typed || (buffer.len() == typed.len() && typed.get(1..) == Some(kept)) {
-            let mut swapped = chord.to_string();
-            swapped.pop();
-            swapped.push(letter);
-            return swapped;
-        }
-    }
-    buffer.to_string()
+/// What the letter typed right after a `repeat` chord does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AfterRepeat {
+    /// Runs this chord: the one before with its last letter swapped, so `j j k` scrolls down, down, up.
+    Rerun(String),
+    /// Starts a new chord: `j j ;` scrolls, then shows labels.
+    NewChord,
 }
 
-/// Letters already used up by label picks while Space stays held. The hook's buffer still starts with
+/// `ran` is (typed letters, chord) of the last `repeat` chord run. `None` when `buffer` isn't those
+/// letters plus one, or when it is on the way to a longer chord (`continues`). A full buffer drops
+/// its first letter for the new one, so `typed` minus its first letter counts too.
+pub fn after_repeat(
+    ran: Option<(&str, &str)>,
+    buffer: &str,
+    repeats: impl Fn(&str) -> bool,
+    continues: impl Fn(&str) -> bool,
+) -> Option<AfterRepeat> {
+    let (typed, chord) = ran?;
+    let letter = buffer.chars().last()?;
+    let kept = &buffer[..buffer.len() - letter.len_utf8()];
+    if kept != typed && (buffer.len() != typed.len() || typed.get(1..) != Some(kept)) {
+        return None;
+    }
+
+    let mut swapped = chord.to_string();
+    swapped.pop();
+    swapped.push(letter);
+    if repeats(&swapped) {
+        return Some(AfterRepeat::Rerun(swapped));
+    }
+    (!continues(buffer)).then_some(AfterRepeat::NewChord)
+}
+
+/// Letters already used up by label picks and `repeat` chords while Space stays held. The hook's buffer still starts with
 /// them; what follows is a new chord (`;ajjj` clicks label `aj`, then scrolls down twice).
 #[derive(Default)]
 pub struct Picked {
@@ -497,9 +514,14 @@ impl Picked {
         &chord[self.used.min(chord.len())..]
     }
 
-    /// Everything typed so far picked a label.
+    /// Everything typed so far is used up: it picked a label, or there was none to pick.
     pub fn pick(&mut self) {
         self.used = self.typed;
+    }
+
+    /// The newest letter starts a new chord; what came before it is used up.
+    pub fn restart(&mut self) {
+        self.used = self.typed.saturating_sub(1);
     }
 
     /// Nothing is typed in the hook's buffer.
@@ -1046,18 +1068,29 @@ mod tests {
 
     #[test]
     fn tapping_again_after_a_repeat_chord_reruns_it_or_swaps_its_last_letter() {
+        let next = |ran, buffer: &str| after_repeat(ran, buffer, |c| ["j", "k", "/vj", "/vk"].contains(&c), |_| false);
+        let rerun = |chord: &str| Some(AfterRepeat::Rerun(chord.into()));
         let ran = Some(("j", "j"));
-        assert_eq!(repeat_candidate(None, "j"), "j");
-        assert_eq!(repeat_candidate(ran, "jj"), "j");
-        assert_eq!(repeat_candidate(ran, "jk"), "k");
-        assert_eq!(repeat_candidate(Some(("jk", "k")), "jkk"), "k");
-        assert_eq!(repeat_candidate(Some(("/vk", "/vk")), "/vkj"), "/vj");
-        assert_eq!(repeat_candidate(ran, "jkx"), "jkx", "only one letter after the last run");
+        assert_eq!(next(None, "j"), None);
+        assert_eq!(next(ran, "jj"), rerun("j"));
+        assert_eq!(next(ran, "jk"), rerun("k"));
+        assert_eq!(next(Some(("jk", "k")), "jkk"), rerun("k"));
+        assert_eq!(next(Some(("/vk", "/vk")), "/vkj"), rerun("/vj"));
+        assert_eq!(next(ran, "jkx"), None, "only one letter after the last run");
         let full = "j".repeat(CHORD_CAP);
         let slid = format!("{}k", &full[1..]);
-        assert_eq!(repeat_candidate(Some((&full, "j")), &full), "j", "a full buffer keeps tapping");
-        assert_eq!(repeat_candidate(Some((&full, "j")), &slid), "k");
-        assert_eq!(repeat_candidate(Some(("/vk", "/vk")), "/vj"), "/vj", "Backspace then a letter is no tap");
+        assert_eq!(next(Some((&full, "j")), &full), rerun("j"), "a full buffer keeps tapping");
+        assert_eq!(next(Some((&full, "j")), &slid), rerun("k"));
+        assert_eq!(next(Some(("/vk", "/vk")), "/vj"), None, "Backspace then a letter is no tap");
+    }
+
+    #[test]
+    fn a_letter_a_repeat_chord_cannot_use_starts_a_new_chord() {
+        let next = |ran, buffer: &str| after_repeat(Some(ran), buffer, |c| ["j", "/tj"].contains(&c), |b| b == "jx");
+        assert_eq!(next(("jj", "j"), "jj;"), Some(AfterRepeat::NewChord));
+        assert_eq!(next(("j", "j"), "j/"), Some(AfterRepeat::NewChord));
+        assert_eq!(next(("/tj", "/tj"), "/tj;"), Some(AfterRepeat::NewChord));
+        assert_eq!(next(("j", "j"), "jx"), None, "on the way to the user's longer chord");
     }
 
     #[test]
@@ -1094,6 +1127,16 @@ mod tests {
         assert_eq!(picked.typed(";ajjj"), "jj");
         assert_eq!(picked.typed(";a"), "", "Backspace reached into the picked letters");
         assert_eq!(picked.typed(";a/"), "/");
+    }
+
+    #[test]
+    fn a_restarted_chord_keeps_only_its_own_letters() {
+        let mut picked = Picked::default();
+        picked.typed("jj;");
+        picked.restart();
+        assert_eq!(picked.after("jj;"), ";");
+        assert_eq!(picked.typed("jj;a"), ";a");
+        assert_eq!(picked.typed("jj"), "", "Backspace closes the labels, not the scroll before them");
     }
 
     #[test]
