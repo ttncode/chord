@@ -83,6 +83,15 @@ Chord letters: `a`–`z`, `0`–`9` and `` ; = , - . / [ ] ' ``. Start global ch
 
 **Which chord wins** when several files define it: a file matching the app *and* window title, then the app only, then a global file with a title, then a plain global file. If two files tie, the one whose file name sorts first wins and the console prints a warning.
 
+**Adding your own app:** right-click chord's tray icon, pick "Open chords folder", and save this as `my-apps.toml` there. `focus` is the app's process name (Task Manager, Details tab), `launch` starts it from its full path when it isn't running. Then hold Caps Lock + Space, type `/gh`, release Space:
+
+```toml
+name = "My apps"
+
+[chords]
+"/gh" = { name = "Open Ghost Downloader", focus = "ghost-downloader-3.exe", launch = 'start "" "%LOCALAPPDATA%\Programs\Ghost Downloader\Ghost-Downloader-3.exe"' }
+```
+
 **Finding an app's name:** run a chord that doesn't exist (e.g. `zz`) in that app. The console prints `no chord 'zz' for <process name> "<window title>"`.
 
 **Mistakes** in a file are printed at startup and with each chord: a bad chord is skipped, a file that isn't valid TOML is skipped, everything else keeps working.
