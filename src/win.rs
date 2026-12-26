@@ -263,6 +263,10 @@ struct Hints {
     areas: bool,
     /// For `Mouse::Copy`: what each target copies.
     sources: Vec<(hints::Rect, Source)>,
+    /// Labels still to check for something drawn over them; None once done.
+    overlaps: Option<hints::Overlaps>,
+    /// Labels of targets found covered, for those they held back.
+    freed: Vec<String>,
 }
 
 impl Hints {
@@ -275,6 +279,7 @@ impl Hints {
         // drop it again after a while unused: a read can fail or come back empty while it rebuilds.
         let areas = std::cell::Cell::new(false);
         let mut sources = Vec::new();
+        let mut elements = Vec::new();
         let mut read = || {
             areas.set(false);
             if let Mouse::Copy(_) = kind {
@@ -290,7 +295,8 @@ impl Hints {
                     return found;
                 }
             }
-            uia::clickable_rects(hwnd).map(hints::targets)
+            elements = uia::clickable_rects(hwnd)?;
+            Ok(hints::targets(elements.clone()))
         };
         let mut result = read();
         for wait in [300, 600] {
@@ -328,7 +334,47 @@ impl Hints {
             rects = kept;
         };
         let targets = rects.into_iter().zip(labels).collect::<Vec<_>>();
-        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources })
+        let pages = uia::web_pages(hwnd);
+        let in_page = |r: hints::Rect| {
+            let (x, y) = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
+            pages.iter().any(|p| (p.0..p.2).contains(&x) && (p.1..p.3).contains(&y))
+        };
+        let overlaps = (!elements.is_empty()).then(|| hints::Overlaps::new(elements, in_page));
+        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources, overlaps, freed: Vec::new() })
+    }
+
+    /// Checks one label (up to 0.1 s) and takes it off the screen when the page draws something over its
+    /// element. Labels show before this: a page with a popup open can need seconds of checks.
+    fn check_next(&mut self, typed: &str) {
+        let Some(overlaps) = &mut self.overlaps else { return };
+        let Some((target, element)) = overlaps.next() else {
+            self.overlaps = None;
+            return;
+        };
+        let shown = self.targets.iter().position(|&(r, _)| r == target);
+        let takes_click = uia::takes_click(target, element);
+        if !takes_click {
+            overlaps.remove(element);
+        }
+        match shown {
+            Some(i) if !takes_click => self.freed.push(self.targets.remove(i).1),
+            None if takes_click && self.has_room(target) => {
+                let Some(label) = self.freed.pop() else { return };
+                self.targets.push((target, label));
+            }
+            _ => return,
+        }
+        self.show(typed);
+    }
+
+    /// Whether a label on `target` would leave the ones on screen readable.
+    fn has_room(&self, target: hints::Rect) -> bool {
+        let Some(label) = self.freed.last() else { return false };
+        let (mut rects, mut labels): (Vec<_>, Vec<_>) = self.targets.iter().cloned().unzip();
+        rects.push(target);
+        labels.push(label.clone());
+        let count = rects.len();
+        hints::unstack(rects, &panel::hint_sizes(self.area, &labels)).len() == count
     }
 
     fn show(&self, typed: &str) {
@@ -504,6 +550,17 @@ pub fn run(chords_dir: PathBuf) {
                 Ok(effect) => effect,
                 Err(RecvTimeoutError::Timeout) => {
                     h.tick();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            (None, None) if hints.as_ref().is_some_and(|h| h.overlaps.is_some()) => match rx.recv_timeout(Duration::ZERO) {
+                Ok(effect) => effect,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Some(h) = &mut hints {
+                        let typed = buffer.strip_prefix(h.key.as_str()).unwrap_or_default().to_string();
+                        h.check_next(&typed);
+                    }
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,

@@ -30,6 +30,7 @@ use windows::core::{Interface, Result, VARIANT};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::hints::{Kind, Rect};
 
@@ -297,6 +298,51 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         }
         Ok(result)
     }
+}
+
+/// Where `hwnd` shows web pages (Chrome, Electron), in screen pixels.
+pub fn web_pages(hwnd: HWND) -> Vec<Rect> {
+    wake_chromium(hwnd).into_iter().filter(|(_, class)| class == "Chrome_RenderWidgetHostHWND").filter_map(|(page, _)| client_area(page).ok()).collect()
+}
+
+/// True when a click in the middle of `target` lands on the web page element with the box `element`, or on
+/// a part of it. Chromium reports elements as on screen that the page draws a popup or a fixed header over.
+pub fn takes_click(target: Rect, element: Rect) -> bool {
+    let Some(at) = center(RECT { left: target.0, top: target.1, right: target.2, bottom: target.3 }) else { return false };
+    let check = || -> Result<bool> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+            let cache = uia.CreateCacheRequest()?;
+            cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            let walker = uia.RawViewWalker()?;
+            let lands_on_it = || -> Result<bool> {
+                let mut hit = uia.ElementFromPointBuildCache(at, &cache)?;
+                for _ in 0..64 {
+                    let r = hit.CachedBoundingRectangle()?;
+                    let hit_rect = (r.left, r.top, r.right, r.bottom);
+                    // A box around the element was hit beside it, and so were that box's parents.
+                    if crate::hints::cut(element, hit_rect) == element {
+                        return Ok(hit_rect == element);
+                    }
+                    let Ok(parent) = walker.GetParentElementBuildCache(&hit, &cache) else { return Ok(false) };
+                    hit = parent;
+                }
+                Ok(false)
+            };
+            // Chromium answers the first question with a guess and asks the page meanwhile; the page's own
+            // answer is there for a later one (5 ms is too soon, 15 ms mostly enough). A lost label is worse
+            // than a stray one, so "covered" has to come twice.
+            let _ = uia.ElementFromPointBuildCache(at, &cache);
+            std::thread::sleep(Duration::from_millis(20));
+            if lands_on_it()? {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(40));
+            lands_on_it()
+        }
+    };
+    check().unwrap_or(true)
 }
 
 /// Rectangles (physical screen pixels) of areas in `hwnd` that can scroll and that no other window

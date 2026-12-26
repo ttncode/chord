@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- In Chrome and Electron apps, links and buttons hidden behind something the page draws on top lose their labels: videos behind YouTube's "Save to..." popup, buttons scrolled under a fixed header. Labels show as fast as before; those of hidden elements then disappear one by one (a YouTube page with popups open: up to a few seconds).
+
 ## [0.10.1] - 2026-12-24
 
 ### Changed

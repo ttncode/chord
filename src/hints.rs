@@ -71,6 +71,11 @@ pub enum Kind {
 /// stays on the row when it has none. `elements` come in tree order, which tells a layer drawn over the
 /// page from the parts of what it covers.
 pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
+    targets_with_element(elements).into_iter().map(|(r, _)| r).collect()
+}
+
+/// As `targets`, each with the box of the element it stands for: a link's label can sit on its title.
+fn targets_with_element(elements: Vec<(Rect, Kind)>) -> Vec<(Rect, Rect)> {
     let same = |a: Rect, b: Rect| {
         (a.0 - b.0).abs() <= SAME && (a.1 - b.1).abs() <= SAME && (a.2 - b.2).abs() <= SAME && (a.3 - b.3).abs() <= SAME
     };
@@ -84,14 +89,7 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
     let elements: Vec<(Rect, Kind)> = elements.into_iter().filter(|&(r, k)| k != Kind::Generic || !strip(r)).collect();
     let in_scroll_bar = |r: Rect| elements.iter().any(|&(bar, k)| k == Kind::ScrollBar && (same(bar, r) || contains(bar, r)));
     let elements: Vec<(Rect, Kind)> = elements.iter().copied().filter(|&(r, _)| !in_scroll_bar(r)).collect();
-    // In tree order an element's parts follow it directly. One elsewhere on the screen in between means
-    // the two only share a spot: Zalo's image viewer over its chat, which no property gives away (it is
-    // no dialog, and Chromium's hit test can answer with what lies underneath).
-    let apart = |i: usize, j: usize| {
-        let touches = |a: Rect, b: Rect| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
-        let (a, b) = (elements[i].0, elements[j].0);
-        elements[i.min(j) + 1..i.max(j)].iter().any(|&(between, _)| !touches(between, a) && !touches(between, b))
-    };
+    let apart = |i: usize, j: usize| apart(&elements, i, j);
     // An open item is cut down to its own row. The click goes to the middle: keep it on the name, as a row
     // can run past the visible columns (Explorer's details view) or far beyond its text.
     let item_row = |r: Rect| {
@@ -151,10 +149,62 @@ pub fn targets(elements: Vec<(Rect, Kind)>) -> Vec<Rect> {
             kept.push((r, kind, i));
         }
     }
-    let mut kept: Vec<Rect> = kept.into_iter().map(|(r, _, _)| r).collect();
-    kept.sort_by_key(|r| (r.1, r.0));
+    let mut kept: Vec<(Rect, Rect)> = kept.into_iter().map(|(r, _, i)| (r, elements[i].0)).collect();
+    kept.sort_by_key(|(r, _)| (r.1, r.0));
     kept.truncate(MAX_LABELS);
     kept
+}
+
+/// In tree order an element's parts follow it directly. One elsewhere on the screen in between means
+/// the two only share a spot: Zalo's image viewer over its chat, which no property gives away (it is
+/// no dialog, and Chromium's hit test can answer with what lies underneath).
+fn apart(elements: &[(Rect, Kind)], i: usize, j: usize) -> bool {
+    let (a, b) = (elements[i].0, elements[j].0);
+    elements[i.min(j) + 1..i.max(j)].iter().any(|&(between, _)| !cross(between, a) && !cross(between, b))
+}
+
+fn cross(a: Rect, b: Rect) -> bool {
+    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+}
+
+/// Indexes of the clickable `elements` (in tree order) that share a spot with one that is no part of
+/// them: a popup over a page's links, links scrolled under a fixed header. Either may be the hidden one.
+pub fn overlapping(elements: &[(Rect, Kind)]) -> Vec<usize> {
+    let shares_a_spot = |i: usize| (0..elements.len()).any(|j| j != i && cross(elements[i].0, elements[j].0) && apart(elements, i, j));
+    (0..elements.len()).filter(|&i| !matches!(elements[i].1, Kind::Text | Kind::ScrollBar) && shares_a_spot(i)).collect()
+}
+
+/// Labels to check while they are on screen: their elements overlap others, so the page may draw
+/// something over them. A covered element can also have kept the box around it from getting a label.
+pub struct Overlaps {
+    elements: Vec<(Rect, Kind)>,
+    /// What `targets` gives for `elements`, each with its element's box.
+    targets: Vec<(Rect, Rect)>,
+    /// Targets that need no check, or had theirs.
+    settled: Vec<Rect>,
+}
+
+impl Overlaps {
+    /// `in_page`: whether an element is part of a web page. Only there can one cover another unnoticed.
+    pub fn new(elements: Vec<(Rect, Kind)>, in_page: impl Fn(Rect) -> bool) -> Self {
+        let suspects: Vec<Rect> = overlapping(&elements).into_iter().map(|i| elements[i].0).filter(|&r| in_page(r)).collect();
+        let targets = targets_with_element(elements.clone());
+        let settled = targets.iter().filter(|(_, element)| !suspects.contains(element)).map(|&(target, _)| target).collect();
+        Self { elements, targets, settled }
+    }
+
+    /// The next target to check, with its element's box.
+    pub fn next(&mut self) -> Option<(Rect, Rect)> {
+        let next = *self.targets.iter().find(|(target, _)| !self.settled.contains(target))?;
+        self.settled.push(next.0);
+        Some(next)
+    }
+
+    /// Takes out a covered element. Targets it held back come up in `next`.
+    pub fn remove(&mut self, element: Rect) {
+        self.elements.retain(|&(r, _)| r != element);
+        self.targets = targets_with_element(self.elements.clone());
+    }
 }
 
 /// Files and links to copy from, top-left first.
@@ -296,6 +346,49 @@ mod tests {
     }
     fn scroll_bar(r: Rect) -> (Rect, Kind) {
         (r, Kind::ScrollBar)
+    }
+
+    #[test]
+    fn links_under_a_popup_or_a_fixed_header_overlap_it() {
+        // YouTube: the "Save to..." popup over the video list, an ad's button scrolled under the header.
+        let bell = button((1791, 97, 1831, 133));
+        let hidden_ad_button = button((1791, 77, 1831, 117));
+        let shown_title = ((1706, 705, 1890, 770), Kind::Link);
+        let hidden_title = ((1706, 896, 1855, 938), Kind::Link);
+        let more = button((1860, 896, 1890, 932));
+        let watch_later = button((1441, 895, 1841, 950));
+        let watch_later_text = ((1525, 903, 1596, 921), Kind::Text);
+        let page = [bell, shown_title, hidden_ad_button, hidden_title, more, watch_later, watch_later_text];
+        assert_eq!(overlapping(&page), vec![0, 2, 3, 5]);
+    }
+
+    #[test]
+    fn a_box_gets_its_turn_once_the_covered_link_in_it_is_out() {
+        // The card gives way to its link, but something the page draws on top covers the link.
+        let (card, link) = ((0, 0, 400, 200), (150, 80, 250, 120));
+        let (elsewhere, popup) = ((600, 600, 640, 640), (140, 70, 260, 130));
+        let mut overlaps = Overlaps::new(vec![generic(card), (link, Kind::Link), button(elsewhere), button(popup)], |_| true);
+
+        assert_eq!(overlaps.next(), Some((popup, popup)));
+        assert_eq!(overlaps.next(), Some((link, link)));
+        assert_eq!(overlaps.next(), None);
+        overlaps.remove(link);
+        assert_eq!(overlaps.next(), Some((card, card)));
+        assert_eq!(overlaps.next(), None);
+    }
+
+    #[test]
+    fn elements_outside_web_pages_need_no_check() {
+        let page = vec![button((0, 0, 40, 40)), button((600, 600, 640, 640)), button((20, 0, 80, 40))];
+        assert_eq!(Overlaps::new(page, |_| false).next(), None);
+    }
+
+    #[test]
+    fn parts_of_an_element_do_not_overlap_it() {
+        let card = generic((0, 0, 400, 100));
+        let (title, title_text, menu) = (((10, 10, 200, 30), Kind::Link), ((10, 10, 200, 30), Kind::Text), button((360, 10, 390, 40)));
+        let next_card = generic((0, 110, 400, 210));
+        assert_eq!(overlapping(&[card, title, title_text, menu, next_card]), Vec::<usize>::new());
     }
 
     #[test]
