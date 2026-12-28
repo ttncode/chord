@@ -74,6 +74,12 @@ cpf = { name = "Copy file name (labels)", hints = "copy-name" }
 
 # System
 "/ss" = { name = "Take screenshot of an area", shortcut = "win+shift+s" }
+"/sf" = { name = "Save screenshot of full screen", shortcut = "win+printscreen" }
+"/sc" = { name = "Start or stop recording current window (ShareX)", shell = 'start "" "%ProgramFiles%\ShareX\ShareX.exe" -ScreenRecorderActiveWindow' }
+# ShareX has no full-screen recording command: this records the "Preconfigured region" of its Capture settings.
+"/sa" = { name = "Start or stop recording full screen (ShareX)", shell = 'start "" "%ProgramFiles%\ShareX\ShareX.exe" -ScreenRecorderCustomRegion' }
+"/sq" = { name = "Stop recording (ShareX)", shell = 'start "" "%ProgramFiles%\ShareX\ShareX.exe" -StopScreenRecording' }
+"/sp" = { name = "Take scrolling screenshot of a page (ShareX)", shell = 'start "" "%ProgramFiles%\ShareX\ShareX.exe" -ScrollingCapture' }
 "/sv" = { name = "Open clipboard history", shortcut = "win+v" }
 "/se" = { name = "Open emoji panel", shortcut = "win+." }
 "/sl" = { name = "Lock screen", shell = "rundll32.exe user32.dll,LockWorkStation" }

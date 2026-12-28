@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `/sf` saves a screenshot of the full screen in `Pictures\Screenshots`.
+- `/sc` starts or stops a recording of the current window with [ShareX](https://getsharex.com). On Windows 10, if ShareX says the capture target changed size, turn off its Task settings → Screen recorder → Use built-in screen recorder.
+- `/sa` starts or stops a recording of the full screen with ShareX. First set ShareX's Task settings → Capture → Preconfigured region to your screen size.
+- `/sq` stops the `/sc` or `/sa` recording.
+- `/sp` takes a scrolling screenshot of a page with ShareX.
+
+### Changed
+
+- `/;` puts the labels of a notification toast's settings and close buttons right above those buttons. They stood left of the toast, where it was hard to tell which was which. Labels of action buttons (such as "Reply") still stand left of it.
+
 ## [0.12.0] - 2026-12-28
 
 ### Added
