@@ -303,9 +303,10 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
     }
 }
 
-/// The window showing a notification toast, if one is up. Windows keeps that window around, cloaked,
+/// The window showing a notification toast, if one is up, and the toast itself: the window has a
+/// transparent margin around it. Windows keeps that window around, cloaked,
 /// between toasts, and `EnumWindows` leaves it out.
-pub fn toast_window() -> Option<HWND> {
+pub fn toast_window() -> Option<(HWND, Rect)> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -316,8 +317,13 @@ pub fn toast_window() -> Option<HWND> {
         loop {
             window = FindWindowExW(None, window, w!("Windows.UI.Core.CoreWindow"), PCWSTR::null()).ok()?;
             let holds_toasts = || uia.ElementFromHandle(window)?.FindFirst(TreeScope_Children, &toasts);
-            if !crate::window::is_cloaked(window) && holds_toasts().is_ok() {
-                return Some(window);
+            if crate::window::is_cloaked(window) {
+                continue;
+            }
+            if let Ok(toasts) = holds_toasts() {
+                let toast = toasts.FindFirst(TreeScope_Children, &uia.ControlViewCondition().ok()?).ok()?;
+                let r = toast.CurrentBoundingRectangle().ok()?;
+                return Some((window, (r.left, r.top, r.right, r.bottom)));
             }
         }
     }

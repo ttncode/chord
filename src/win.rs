@@ -290,7 +290,7 @@ impl Hints {
         let areas = std::cell::Cell::new(false);
         let mut sources = Vec::new();
         let mut elements = Vec::new();
-        let toast_window = if hint.taskbar { uia::toast_window() } else { None };
+        let toast = if hint.taskbar { uia::toast_window() } else { None };
         let mut read = || {
             areas.set(false);
             if let Mouse::Copy(_) = kind {
@@ -307,8 +307,8 @@ impl Hints {
                 }
             }
             elements = uia::clickable_rects(hwnd)?;
-            if let Some(toast) = toast_window {
-                elements.extend(uia::clickable_rects(toast).unwrap_or_default());
+            if let Some((window, _)) = toast {
+                elements.extend(uia::clickable_rects(window).unwrap_or_default());
             }
             Ok(hints::targets(elements.clone()))
         };
@@ -345,7 +345,7 @@ impl Hints {
             rects = kept;
         };
         let targets = rects.into_iter().zip(labels).collect::<Vec<_>>();
-        let toast = toast_window.map(|window| Toast::place_labels(window, area, &targets));
+        let toast = toast.map(|(window, visible)| Toast::place_labels(window, visible, area, &targets));
         if let Some(toast) = &toast {
             // The overlay has to reach the labels too.
             let left = toast.spots.iter().map(|(_, (x, _))| *x).min().unwrap_or(area.left);
@@ -406,8 +406,8 @@ impl Hints {
             .iter()
             .filter(|(_, label)| label.starts_with(typed))
             .map(|&(r, ref label)| {
-                let beside_toast = self.toast.as_ref().and_then(|t| t.spot(r));
-                let (x, y) = beside_toast.unwrap_or_else(|| if self.areas { self.spot(r) } else { (r.0, r.1) });
+                let around_toast = self.toast.as_ref().and_then(|t| t.spot(r));
+                let (x, y) = around_toast.unwrap_or_else(|| if self.areas { self.spot(r) } else { (r.0, r.1) });
                 (POINT { x, y }, label.clone())
             })
             .collect();
@@ -469,13 +469,12 @@ impl Hints {
 }
 
 impl Toast {
-    fn place_labels(window: HWND, taskbar: RECT, targets: &[(hints::Rect, String)]) -> Self {
+    fn place_labels(window: HWND, visible: hints::Rect, taskbar: RECT, targets: &[(hints::Rect, String)]) -> Self {
         let area = window_area(window);
         let on_toast = |r: hints::Rect| r.0 >= area.left && r.1 >= area.top && r.2 <= area.right && r.3 <= area.bottom;
         let (rects, labels): (Vec<_>, Vec<_>) = targets.iter().filter(|&&(r, _)| on_toast(r)).cloned().unzip();
 
-        let widths: Vec<i32> = panel::hint_sizes(taskbar, &labels).into_iter().map(|(width, _)| width).collect();
-        let spots = hints::beside(&rects, &widths, area.left);
+        let spots = hints::around_toast(&rects, &panel::hint_sizes(taskbar, &labels), visible);
         Self { window, area, spots: rects.into_iter().zip(spots).collect() }
     }
 

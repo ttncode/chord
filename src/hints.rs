@@ -24,8 +24,8 @@ const STRIP_LENGTH: i32 = 40;
 /// An item row is cut to this many times its height from its left edge before its middle is clicked.
 const ITEM_WIDTH_PER_HEIGHT: i32 = 4;
 
-/// Space right of each label `beside` places, in pixels.
-const BESIDE_GAP: i32 = 4;
+/// Space between a toast and its labels, and between those labels, in pixels.
+const TOAST_GAP: i32 = 4;
 
 /// Smallest scroll area side worth a label, in pixels.
 const MIN_AREA: i32 = 80;
@@ -235,15 +235,28 @@ pub fn unstack(rects: Vec<Rect>, sizes: &[(i32, i32)]) -> Vec<Rect> {
     kept.into_iter().map(|(r, _)| r).collect()
 }
 
-/// Where labels `widths` wide go to stand left of `edge`, each on its element's row. Elements sharing a
-/// row keep their left-to-right order.
-pub fn beside(rects: &[Rect], widths: &[i32], edge: i32) -> Vec<(i32, i32)> {
+/// Where labels of `sizes` go around a `toast`: above their button for its top row (settings, close),
+/// left of the toast for the rows below. Labels of one row keep the order of their buttons.
+pub fn around_toast(rects: &[Rect], sizes: &[(i32, i32)], toast: Rect) -> Vec<(i32, i32)> {
     let same_row = |a: Rect, b: Rect| a.1 < b.3 && b.1 < a.3;
-    let spot = |r: Rect| {
-        let from_here_on = rects.iter().zip(widths).filter(|&(&other, _)| same_row(r, other) && other.0 >= r.0);
-        (edge - from_here_on.map(|(_, width)| width + BESIDE_GAP).sum::<i32>(), r.1)
-    };
-    rects.iter().map(|&r| spot(r)).collect()
+    let top_button = rects.iter().copied().min_by_key(|r| r.1);
+    let mut spots = vec![(0, 0); rects.len()];
+    let mut right_to_left: Vec<usize> = (0..rects.len()).collect();
+    right_to_left.sort_by_key(|&i| std::cmp::Reverse(rects[i].0));
+
+    let mut above_edge = i32::MAX;
+    for i in right_to_left {
+        let (r, (width, height)) = (rects[i], sizes[i]);
+        if top_button.is_some_and(|top| same_row(r, top)) {
+            let x = ((r.0 + r.2 - width) / 2).min(above_edge - width);
+            above_edge = x - TOAST_GAP;
+            spots[i] = (x, toast.1 - height - TOAST_GAP);
+        } else {
+            let from_here_on = rects.iter().zip(sizes).filter(|&(&other, _)| same_row(r, other) && other.0 >= r.0);
+            spots[i] = (toast.0 - from_here_on.map(|(_, (width, _))| width + TOAST_GAP).sum::<i32>(), r.1);
+        }
+    }
+    spots
 }
 
 /// Half or more of the smaller one lies inside the other: an icon spilling out of its button, a badge
@@ -724,10 +737,19 @@ mod tests {
     }
 
     #[test]
-    fn toast_labels_stand_left_of_it_in_the_order_of_their_buttons() {
-        // Windows 10 toast: settings and dismiss side by side, an action button below.
-        let (settings, dismiss, action) = ((1844, 884, 1864, 904), (1866, 884, 1886, 904), (1556, 979, 1888, 1011));
-        assert_eq!(beside(&[dismiss, settings, action], &[16, 24, 16], 1524), vec![(1504, 884), (1476, 884), (1504, 979)]);
+    fn toast_labels_stand_above_its_top_buttons_and_left_of_its_action_buttons() {
+        // Windows 10 toast: settings and dismiss side by side, two action buttons below.
+        let toast = (1540, 868, 1904, 1027);
+        let (settings, dismiss) = ((1844, 884, 1864, 904), (1866, 884, 1886, 904));
+        let (one, two) = ((1556, 979, 1720, 1011), (1724, 979, 1888, 1011));
+        let sizes = [(24, 16), (16, 16), (16, 16), (24, 16)];
+        assert_eq!(around_toast(&[dismiss, settings, one, two], &sizes, toast), vec![(1864, 848), (1844, 848), (1492, 979), (1512, 979)]);
+    }
+
+    #[test]
+    fn toast_labels_above_close_buttons_never_overlap() {
+        let (settings, dismiss) = ((1844, 884, 1864, 904), (1866, 884, 1886, 904));
+        assert_eq!(around_toast(&[settings, dismiss], &[(28, 16), (28, 16)], (1540, 868, 1904, 1027)), vec![(1830, 848), (1862, 848)]);
     }
 
     #[test]
