@@ -116,12 +116,15 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
             UIA_StatusBarControlTypeId,
             UIA_TitleBarControlTypeId,
             UIA_MenuBarControlTypeId,
-            UIA_TabControlTypeId,
             UIA_ScrollBarControlTypeId,
         ] {
             let of_kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))?;
             container = uia.CreateOrCondition(&container, &of_kind)?;
         }
+        // Chrome reports a tab group's name as a tab list too, but one that opens and closes.
+        let tab_list = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TabControlTypeId.0))?;
+        let plain_tab_list = uia.CreateAndCondition(&tab_list, &is(UIA_IsExpandCollapsePatternAvailablePropertyId, false)?)?;
+        container = uia.CreateOrCondition(&container, &plain_tab_list)?;
         // Scroll bars come along so their arrows and track, which are buttons, can be left out.
         let scroll_bar = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ScrollBarControlTypeId.0))?;
         let target = uia.CreateAndCondition(&clickable, &uia.CreateNotCondition(&container)?)?;

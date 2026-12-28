@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `;` also labels the names of Chrome's tab groups: pick one to collapse or expand the group.
+
 ## [0.11.0] - 2026-12-28
 
 ### Added
