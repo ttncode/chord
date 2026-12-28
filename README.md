@@ -191,7 +191,7 @@ Panel and tray:
 - [ ] Tray icon → "Check for updates" says the version is the latest, or offers the newer one; accepting installs it silently and chord starts again on its own.
 - [ ] Type `/` in chord mode: the last line lists `/d Desktop · /m Mouse · …` on the right, next to "N more"; typing `/w` hides it. `/th` and `/tl` move the tab in Chrome, Antigravity and Windows Terminal; `/tj` `/tk` switch tabs, `/tn` opens one, `/tx` closes it.
 - [ ] With nothing typed, holding `j` scrolls smoothly until `j` is let go; releasing Space doesn't scroll once more. Holding the last letter of `/vk` keeps raising the volume. Typing `g` then `j` fast (rollover) still scrolls. Tapping `j j j k` scrolls down three times, then up once.
-- [ ] `/ms` labels the scroll areas (Chrome: page and side panels); picking one moves the pointer there and `j` scrolls it. In VS Code or Discord it labels clickable elements instead.
+- [ ] `/ms` labels the scroll areas (Chrome: page and side panels); picking one moves the pointer there and `j` scrolls it. In Antigravity it labels the editor and the file list. In apps that report no scroll areas it labels clickable elements instead.
 - [ ] With a notification toast up, `/;` also shows a label above each of its top buttons (settings, close), and labels left of it for action buttons, in their order; picking the close button's label closes it. After the toast has gone by itself, its label clicks nothing.
 - [ ] `/;` labels the taskbar buttons and tray icons; a label clicks it. `/'` right-clicks, e.g. chord's tray icon opens its menu.
 - [ ] Starting a second copy prints "chord is already running".

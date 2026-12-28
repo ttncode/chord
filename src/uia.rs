@@ -411,9 +411,10 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
             &landmark(UIA_CustomLandmarkTypeId.0)?,
         )?;
         // Mattermost marks its panes only with ARIA roles: the sidebar and thread panel as application,
-        // the thread list as tabpanel; none reports a scroll pattern or a landmark.
+        // the thread list as tabpanel; none reports a scroll pattern or a landmark. Nor does the file list
+        // of VS Code apps, a tree.
         let role = |name: &str| uia.CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from(name));
-        let pane = uia.CreateOrCondition(&role("application")?, &role("tabpanel")?)?;
+        let pane = uia.CreateOrCondition(&uia.CreateOrCondition(&role("application")?, &role("tabpanel")?)?, &role("tree")?)?;
         let candidate = uia.CreateOrCondition(
             &uia.CreateAndCondition(&is(UIA_IsScrollPatternAvailablePropertyId)?, &scrolls)?,
             &uia.CreateOrCondition(&navigation, &pane)?,
@@ -432,7 +433,7 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
                 let shown = match landmark {
                     Some(id) if id == UIA_NavigationLandmarkTypeId.0 => crate::hints::NAVIGATION,
                     Some(id) if id == UIA_MainLandmarkTypeId.0 || id == UIA_CustomLandmarkTypeId.0 => crate::hints::MAIN,
-                    _ if role == "application" || role == "tabpanel" => crate::hints::MAIN,
+                    _ if ["application", "tabpanel", "tree"].contains(&role.as_str()) => crate::hints::MAIN,
                     _ => view_size(&element),
                 };
                 let (left, top, right, bottom) = crate::hints::cut((rect.left, rect.top, rect.right, rect.bottom), window);

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `/ms` also labels the file list in Antigravity and VS Code. These apps don't report it as scrollable, so only the editor got a label.
+
 ## [0.13.0] - 2026-12-28
 
 ### Added
