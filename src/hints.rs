@@ -24,6 +24,9 @@ const STRIP_LENGTH: i32 = 40;
 /// An item row is cut to this many times its height from its left edge before its middle is clicked.
 const ITEM_WIDTH_PER_HEIGHT: i32 = 4;
 
+/// Space right of each label `beside` places, in pixels.
+const BESIDE_GAP: i32 = 4;
+
 /// Smallest scroll area side worth a label, in pixels.
 const MIN_AREA: i32 = 80;
 
@@ -230,6 +233,17 @@ pub fn unstack(rects: Vec<Rect>, sizes: &[(i32, i32)]) -> Vec<Rect> {
         }
     }
     kept.into_iter().map(|(r, _)| r).collect()
+}
+
+/// Where labels `widths` wide go to stand left of `edge`, each on its element's row. Elements sharing a
+/// row keep their left-to-right order.
+pub fn beside(rects: &[Rect], widths: &[i32], edge: i32) -> Vec<(i32, i32)> {
+    let same_row = |a: Rect, b: Rect| a.1 < b.3 && b.1 < a.3;
+    let spot = |r: Rect| {
+        let from_here_on = rects.iter().zip(widths).filter(|&(&other, _)| same_row(r, other) && other.0 >= r.0);
+        (edge - from_here_on.map(|(_, width)| width + BESIDE_GAP).sum::<i32>(), r.1)
+    };
+    rects.iter().map(|&r| spot(r)).collect()
 }
 
 /// Half or more of the smaller one lies inside the other: an icon spilling out of its button, a badge
@@ -707,6 +721,13 @@ mod tests {
         let table = (700, 800, 1500, 1000);
         let chat = (340, 130, 1900, 990);
         assert_eq!(areas(vec![(prompt_box, 50.0), (table, 98.0), (chat, 10.0)]), vec![chat]);
+    }
+
+    #[test]
+    fn toast_labels_stand_left_of_it_in_the_order_of_their_buttons() {
+        // Windows 10 toast: settings and dismiss side by side, an action button below.
+        let (settings, dismiss, action) = ((1844, 884, 1864, 904), (1866, 884, 1886, 904), (1556, 979, 1888, 1011));
+        assert_eq!(beside(&[dismiss, settings, action], &[16, 24, 16], 1524), vec![(1504, 884), (1476, 884), (1504, 979)]);
     }
 
     #[test]

@@ -19,14 +19,14 @@ use windows::Win32::UI::Accessibility::{
     UIA_DocumentControlTypeId, UIA_HeaderControlTypeId, UIA_ListControlTypeId,
     UIA_MenuBarControlTypeId, UIA_PaneControlTypeId, UIA_ScrollBarControlTypeId, UIA_StatusBarControlTypeId,
     UIA_TabControlTypeId, UIA_TableControlTypeId, UIA_TitleBarControlTypeId, UIA_ToolBarControlTypeId,
-    UIA_TreeControlTypeId, UIA_WindowControlTypeId, UIA_TextControlTypeId, UIA_ClassNamePropertyId,
+    UIA_TreeControlTypeId, UIA_WindowControlTypeId, UIA_TextControlTypeId, UIA_ClassNamePropertyId, UIA_AutomationIdPropertyId,
 };
 use windows::Win32::Foundation::{BOOL, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GA_ROOT, GetWindowTextLengthW, IsWindowVisible, GetAncestor, GetClassNameW, GetClientRect, GetWindowRect, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
+    EnumChildWindows, EnumWindows, FindWindowExW, GA_ROOT, GetWindowTextLengthW, IsWindowVisible, GetAncestor, GetClassNameW, GetClientRect, GetWindowRect, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
     WindowFromPoint,
 };
-use windows::core::{Interface, Result, VARIANT};
+use windows::core::{BSTR, Interface, PCWSTR, Result, VARIANT, w};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -297,6 +297,26 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
             say!("  (debug: wrote hints-debug.txt)");
         }
         Ok(result)
+    }
+}
+
+/// The window showing a notification toast, if one is up. Windows keeps that window around, cloaked,
+/// between toasts, and `EnumWindows` leaves it out.
+pub fn toast_window() -> Option<HWND> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        // Its title is translated and other shell popups share its class: only this id tells it apart.
+        let toasts = uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(BSTR::from("ToastCenterScrollViewer"))).ok()?;
+
+        let mut window = HWND::default();
+        loop {
+            window = FindWindowExW(None, window, w!("Windows.UI.Core.CoreWindow"), PCWSTR::null()).ok()?;
+            let holds_toasts = || uia.ElementFromHandle(window)?.FindFirst(TreeScope_Children, &toasts);
+            if !crate::window::is_cloaked(window) && holds_toasts().is_ok() {
+                return Some(window);
+            }
+        }
     }
 }
 

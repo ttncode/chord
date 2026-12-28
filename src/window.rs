@@ -86,11 +86,15 @@ fn is_switchable(hwnd: HWND) -> bool {
         if GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
             return false;
         }
-        // UWP and other-desktop windows stay "visible" while cloaked.
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32);
-        cloaked == 0
+        !is_cloaked(hwnd)
     }
+}
+
+/// UWP and other-desktop windows stay "visible" while cloaked.
+pub fn is_cloaked(hwnd: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let _ = unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32) };
+    cloaked != 0
 }
 
 /// SetForegroundWindow is refused unless we "own" the last input, so send an empty mouse event first

@@ -267,6 +267,16 @@ struct Hints {
     overlaps: Option<hints::Overlaps>,
     /// Labels of targets found covered, for those they held back.
     freed: Vec<String>,
+    toast: Option<Toast>,
+}
+
+/// A notification toast labelled along with the taskbar.
+struct Toast {
+    window: HWND,
+    area: RECT,
+    /// Its targets, and where their labels go: Windows draws toasts above chord's overlay, so a label
+    /// on the toast itself would be hidden.
+    spots: Vec<(hints::Rect, (i32, i32))>,
 }
 
 impl Hints {
@@ -280,6 +290,7 @@ impl Hints {
         let areas = std::cell::Cell::new(false);
         let mut sources = Vec::new();
         let mut elements = Vec::new();
+        let toast_window = if hint.taskbar { uia::toast_window() } else { None };
         let mut read = || {
             areas.set(false);
             if let Mouse::Copy(_) = kind {
@@ -296,6 +307,9 @@ impl Hints {
                 }
             }
             elements = uia::clickable_rects(hwnd)?;
+            if let Some(toast) = toast_window {
+                elements.extend(uia::clickable_rects(toast).unwrap_or_default());
+            }
             Ok(hints::targets(elements.clone()))
         };
         let mut result = read();
@@ -317,10 +331,7 @@ impl Hints {
                 return None;
             }
         };
-        let mut area = RECT::default();
-        unsafe {
-            let _ = GetWindowRect(hwnd, &mut area);
-        }
+        let mut area = window_area(hwnd);
         let areas = areas.get();
         // Labels change after a drop, and so do their widths: check again until nothing drops.
         // Scroll area labels sit apart (see `spot`), so none drop.
@@ -334,13 +345,24 @@ impl Hints {
             rects = kept;
         };
         let targets = rects.into_iter().zip(labels).collect::<Vec<_>>();
+        let toast = toast_window.map(|window| Toast::place_labels(window, area, &targets));
+        if let Some(toast) = &toast {
+            // The overlay has to reach the labels too.
+            let left = toast.spots.iter().map(|(_, (x, _))| *x).min().unwrap_or(area.left);
+            area = RECT {
+                left: area.left.min(left),
+                top: area.top.min(toast.area.top),
+                right: area.right.max(toast.area.right),
+                bottom: area.bottom.max(toast.area.bottom),
+            };
+        }
         let pages = uia::web_pages(hwnd);
         let in_page = |r: hints::Rect| {
             let (x, y) = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
             pages.iter().any(|p| (p.0..p.2).contains(&x) && (p.1..p.3).contains(&y))
         };
         let overlaps = (!elements.is_empty()).then(|| hints::Overlaps::new(elements, in_page));
-        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources, overlaps, freed: Vec::new() })
+        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources, overlaps, freed: Vec::new(), toast })
     }
 
     /// Checks one label (up to 0.1 s) and takes it off the screen when the page draws something over its
@@ -384,7 +406,8 @@ impl Hints {
             .iter()
             .filter(|(_, label)| label.starts_with(typed))
             .map(|&(r, ref label)| {
-                let (x, y) = if self.areas { self.spot(r) } else { (r.0, r.1) };
+                let beside_toast = self.toast.as_ref().and_then(|t| t.spot(r));
+                let (x, y) = beside_toast.unwrap_or_else(|| if self.areas { self.spot(r) } else { (r.0, r.1) });
                 (POINT { x, y }, label.clone())
             })
             .collect();
@@ -406,6 +429,10 @@ impl Hints {
 
     fn click(&self, label: &str) {
         match self.targets.iter().find(|(_, l)| l == label) {
+            // The click would land on the app behind it.
+            Some(&(r, _)) if self.toast.as_ref().is_some_and(|t| t.spot(r).is_some() && !t.still_there()) => {
+                say!("  -> the notification is gone");
+            }
             Some(&(r, _)) => {
                 let (x, y) = if self.areas { self.spot(r) } else { ((r.0 + r.2) / 2, (r.1 + r.3) / 2) };
                 if uia::DEBUG.load(std::sync::atomic::Ordering::Relaxed) {
@@ -439,6 +466,33 @@ impl Hints {
             None => {}
         }
     }
+}
+
+impl Toast {
+    fn place_labels(window: HWND, taskbar: RECT, targets: &[(hints::Rect, String)]) -> Self {
+        let area = window_area(window);
+        let on_toast = |r: hints::Rect| r.0 >= area.left && r.1 >= area.top && r.2 <= area.right && r.3 <= area.bottom;
+        let (rects, labels): (Vec<_>, Vec<_>) = targets.iter().filter(|&&(r, _)| on_toast(r)).cloned().unzip();
+
+        let widths: Vec<i32> = panel::hint_sizes(taskbar, &labels).into_iter().map(|(width, _)| width).collect();
+        let spots = hints::beside(&rects, &widths, area.left);
+        Self { window, area, spots: rects.into_iter().zip(spots).collect() }
+    }
+
+    fn spot(&self, target: hints::Rect) -> Option<(i32, i32)> {
+        self.spots.iter().find(|(r, _)| *r == target).map(|&(_, spot)| spot)
+    }
+
+    /// Toasts leave by themselves after a few seconds, and the next one can have another size.
+    fn still_there(&self) -> bool {
+        !window::is_cloaked(self.window) && window_area(self.window) == self.area
+    }
+}
+
+fn window_area(hwnd: HWND) -> RECT {
+    let mut area = RECT::default();
+    let _ = unsafe { GetWindowRect(hwnd, &mut area) };
+    area
 }
 
 /// Copies through the right-click menu of the file at `row` in a VS Code app: only the app knows the
@@ -849,7 +903,7 @@ fn cancel_drag() {
     }
 }
 
-/// Hides the panel, then labels the window in front (or the taskbar); `key` is the typed part before the label.
+/// Hides the panel, then labels the window in front (or the taskbar and any notification toast); `key` is the typed part before the label.
 fn open_hints(key: &str, typed: &str, hint: Hint) -> Option<Hints> {
     panel::hide_now();
     let hwnd = match hint.taskbar {

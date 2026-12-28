@@ -27,7 +27,7 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hint {
     pub click: Mouse,
-    /// Label the taskbar instead of the window in front.
+    /// Label the taskbar and any notification toast instead of the window in front.
     pub taskbar: bool,
 }
 

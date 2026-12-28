@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `/;` also labels the buttons of a Windows notification toast, so you can close it from the keyboard. Its labels stand to the left of the toast, in the order of its buttons, because Windows draws toasts above everything else.
+
 ## [0.10.2] - 2026-12-26
 
 ### Fixed
