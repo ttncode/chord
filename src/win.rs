@@ -27,6 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, Message
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromWindow};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentThread, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     QueryFullProcessImageNameW, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
@@ -36,8 +37,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
-    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, PostThreadMessageW, SetCursorPos, SetTimer, SetWindowsHookExW,
+    CallNextHookEx, FindWindowExW, FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect, GetMessageW, GetWindowTextW, GetWindowThreadProcessId,
+    HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, IsWindowVisible, LLKHF_INJECTED, MSG, PostThreadMessageW, SetCursorPos, SetTimer, SetWindowsHookExW,
     UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN, WM_TIMER,
 };
 use windows::core::{HSTRING, PWSTR, w};
@@ -906,13 +907,37 @@ fn cancel_drag() {
 fn open_hints(key: &str, typed: &str, hint: Hint) -> Option<Hints> {
     panel::hide_now();
     let hwnd = match hint.taskbar {
-        // shortcut: main taskbar only; other monitors' taskbars are Shell_SecondaryTrayWnd, add them if asked.
-        true => unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()?,
+        true => find_taskbar()?,
         false => unsafe { GetForegroundWindow() },
     };
     let hints = Hints::scan(hwnd, key, hint)?;
     hints.show(typed);
     Some(hints)
+}
+
+// shortcut: main screen only; other monitors' taskbars are Shell_SecondaryTrayWnd (and a SmoothShell each), add them if asked.
+fn find_taskbar() -> Option<HWND> {
+    let taskbar = unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok()?;
+    if unsafe { IsWindowVisible(taskbar) }.as_bool() {
+        return Some(taskbar);
+    }
+
+    Some(find_smooth_bar().unwrap_or(taskbar))
+}
+
+/// The bar of Smooth (github.com/fursonek/smooth) on the main screen. While it replaces the taskbar, the
+/// first `Shell_TrayWnd` is a hidden, empty one of its own.
+fn find_smooth_bar() -> Option<HWND> {
+    let main_screen = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    let mut bar = HWND::default();
+    loop {
+        // The title matters: an untitled SmoothShell window only draws, and reports no buttons.
+        bar = unsafe { FindWindowExW(None, bar, w!("SmoothShell"), w!("Smooth")) }.ok()?;
+        let on_main_screen = unsafe { MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST) } == main_screen;
+        if on_main_screen && unsafe { IsWindowVisible(bar) }.as_bool() {
+            return Some(bar);
+        }
+    }
 }
 
 fn end_hints(hints: &mut Option<Hints>) {

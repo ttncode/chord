@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `/;` and `/'` label the bar of [Smooth](https://github.com/fursonek/smooth) when it replaces the Windows taskbar. They found nothing to label.
+
 ## [0.13.1] - 2026-12-28
 
 ### Fixed

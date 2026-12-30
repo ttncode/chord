@@ -194,6 +194,7 @@ Panel and tray:
 - [ ] `/ms` labels the scroll areas (Chrome: page and side panels); picking one moves the pointer there and `j` scrolls it. In Antigravity it labels the editor and the file list. In apps that report no scroll areas it labels clickable elements instead.
 - [ ] With a notification toast up, `/;` also shows a label above each of its top buttons (settings, close), and labels left of it for action buttons, in their order; picking the close button's label closes it. After the toast has gone by itself, its label clicks nothing.
 - [ ] `/;` labels the taskbar buttons and tray icons; a label clicks it. `/'` right-clicks, e.g. chord's tray icon opens its menu.
+- [ ] With Smooth replacing the taskbar and another app in front, `/;` labels Smooth's bar on the main screen; quit Smooth and `/;` labels the Windows taskbar again.
 - [ ] Starting a second copy prints "chord is already running".
 
 Chord mode keys:
