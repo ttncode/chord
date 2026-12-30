@@ -908,11 +908,28 @@ fn open_hints(key: &str, typed: &str, hint: Hint) -> Option<Hints> {
     panel::hide_now();
     let hwnd = match hint.taskbar {
         true => find_taskbar()?,
+        false if window::desktop_in_front() => find_desktop_icons()?,
         false => unsafe { GetForegroundWindow() },
     };
     let hints = Hints::scan(hwnd, key, hint)?;
     hints.show(typed);
     Some(hints)
+}
+
+/// The window holding the desktop's icons. Windows can move them from `Progman` to a `WorkerW`, and
+/// `Progman` still comes to the front, empty.
+fn find_desktop_icons() -> Option<HWND> {
+    for class in [w!("Progman"), w!("WorkerW")] {
+        let mut desktop = HWND::default();
+        while let Ok(next) = unsafe { FindWindowExW(None, desktop, class, None) } {
+            desktop = next;
+            if unsafe { FindWindowExW(desktop, None, w!("SHELLDLL_DefView"), None) }.is_ok() {
+                return Some(desktop);
+            }
+        }
+    }
+    say!("  -> no desktop icons found");
+    None
 }
 
 // shortcut: main screen only; other monitors' taskbars are Shell_SecondaryTrayWnd (and a SmoothShell each), add them if asked.

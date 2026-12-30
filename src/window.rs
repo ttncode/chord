@@ -229,6 +229,10 @@ pub fn scroll(action: Mouse, amount: i32) -> bool {
     true
 }
 
+pub fn desktop_in_front() -> bool {
+    matches!(foreground_class().as_str(), "Progman" | "WorkerW")
+}
+
 fn foreground_class() -> String {
     let mut class = [0u16; 32];
     let len = unsafe { GetClassNameW(GetForegroundWindow(), &mut class) } as usize;

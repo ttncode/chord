@@ -208,6 +208,7 @@ Windows and mouse:
 Hints:
 - [ ] `;` in File Explorer shows labels on its buttons; typing one clicks it before Space is let go, and the pointer is back where it was.
 - [ ] `'` on a file in File Explorer, and `/'` on a tray icon: the menu opens at the element, not at the old pointer spot.
+- [ ] With every window minimized (`Win+D`, then click the desktop), `;` labels the desktop's icons; `]` + a label opens one.
 - [ ] Labels sit on the right elements at 125%/150% display scaling.
 - [ ] `;` + label clicks it, then `Caps Lock` shows fresh labels; another `Caps Lock` with nothing typed shows labels again.
 

@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `;` and the other label chords label the desktop's icons when Windows keeps them in a window of their own. They found nothing to label.
+
 ## [0.13.2] - 2026-12-30
 
 ### Fixed
