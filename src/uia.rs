@@ -2,7 +2,7 @@
 //! one cached FindAll over the window, then drop elements another window covers.
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::UI::Accessibility::{
     AutomationElementMode_None, CUIAutomation, IUIAutomation, IUIAutomationElement3, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern, IUIAutomationCacheRequest, IUIAutomationCondition, IUIAutomationElement, IUIAutomationElementArray, TreeScope_Children,
@@ -23,9 +23,10 @@ use windows::Win32::UI::Accessibility::{
 };
 use windows::Win32::Foundation::{BOOL, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, FindWindowExW, GA_ROOT, GetWindowTextLengthW, IsWindowVisible, GetAncestor, GetClassNameW, GetClientRect, GetWindowRect, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
-    WindowFromPoint,
+    EnumChildWindows, EnumWindows, FindWindowExW, GA_ROOT, GetWindowTextLengthW, IsWindowVisible, IsZoomed, GetAncestor, GetClassNameW, GetClientRect, GetWindowRect, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETOBJECT,
+    WindowFromPoint, GWL_STYLE, GetWindowLongW, IsChild,
 };
+use windows::Win32::UI::Controls::{LVM_APPROXIMATEVIEWRECT, LVM_GETITEMCOUNT, LVM_GETTOPINDEX, LVS_REPORT, LVS_TYPEMASK};
 use windows::core::{BSTR, Interface, PCWSTR, Result, VARIANT, w};
 
 use std::collections::{HashMap, HashSet};
@@ -53,6 +54,35 @@ const CONTROLS: [UIA_CONTROLTYPE_ID; 12] = [
     UIA_SliderControlTypeId,
 ];
 
+const TERMINAL_CLASS: &str = "CASCADIA_HOSTING_WINDOW_CLASS";
+
+/// Ways to be clickable.
+const CLICKS: [UIA_PROPERTY_ID; 5] = [
+    UIA_IsKeyboardFocusablePropertyId,
+    UIA_IsInvokePatternAvailablePropertyId,
+    UIA_IsTogglePatternAvailablePropertyId,
+    UIA_IsSelectionItemPatternAvailablePropertyId,
+    UIA_IsExpandCollapsePatternAvailablePropertyId,
+];
+
+/// Often keyboard-focusable too, but nobody means to click a whole list or pane.
+/// Groups are not on the list: web apps (Postman) report their buttons as groups, and a group
+/// around other clickable things gives way to them anyway (see `hints::targets`).
+const CONTAINERS: [UIA_CONTROLTYPE_ID; 12] = [
+    UIA_ListControlTypeId,
+    UIA_TreeControlTypeId,
+    UIA_PaneControlTypeId,
+    UIA_ToolBarControlTypeId,
+    UIA_DataGridControlTypeId,
+    UIA_TableControlTypeId,
+    UIA_HeaderControlTypeId,
+    UIA_WindowControlTypeId,
+    UIA_DocumentControlTypeId,
+    UIA_StatusBarControlTypeId,
+    UIA_TitleBarControlTypeId,
+    UIA_MenuBarControlTypeId,
+];
+
 /// Rectangles (physical screen pixels) of clickable elements in `hwnd` that no other window covers,
 /// each with what kind of control it is, plus plain text (`Kind::Text`, never labelled).
 pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
@@ -65,22 +95,20 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         // Chromium/Electron build their accessibility tree lazily on the first query; this wakes it.
         let _ = root.FindAll(TreeScope_Children, &uia.CreateTrueCondition()?);
         let in_view = in_view(&uia, &root)?;
+        let long_lists = long_lists(&child_windows);
+        let scopes = outside_lists(&uia, &in_view, &long_lists)?;
 
         let cache = uia.CreateCacheRequest()?;
         cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
         cache.AddProperty(UIA_ControlTypePropertyId)?;
-        cache.AddProperty(UIA_NamePropertyId)?;
-        let clicks = [
-            UIA_IsKeyboardFocusablePropertyId,
-            UIA_IsInvokePatternAvailablePropertyId,
-            UIA_IsTogglePatternAvailablePropertyId,
-            UIA_IsSelectionItemPatternAvailablePropertyId,
-            UIA_IsExpandCollapsePatternAvailablePropertyId,
-        ];
-        // Cached to tell plain text (a link's title) from clickable text.
-        for id in clicks {
+        let debug = DEBUG.load(Ordering::Relaxed);
+        if debug {
+            cache.AddProperty(UIA_NamePropertyId)?;
+        }
+        for id in CLICKS {
             cache.AddProperty(id)?;
         }
+        cache.AddProperty(UIA_IsEnabledPropertyId)?;
         cache.AddProperty(UIA_IsDialogPropertyId)?;
         cache.AddProperty(UIA_WindowIsModalPropertyId)?;
         cache.SetAutomationElementMode(AutomationElementMode_None)?;
@@ -88,55 +116,17 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         let is = |id: UIA_PROPERTY_ID, value: bool| -> Result<IUIAutomationCondition> {
             uia.CreatePropertyCondition(id, &VARIANT::from(value))
         };
-        let mut clickable = uia.CreateFalseCondition()?;
-        for id in clicks {
-            clickable = uia.CreateOrCondition(&clickable, &is(id, true)?)?;
-        }
-        // Apps seen only through the old accessibility layer (MSAA) offer none of those patterns:
-        // Excel's sheet tabs and their arrows. Tabs and buttons are there to be clicked anyway.
-        for kind in [UIA_TabItemControlTypeId, UIA_ButtonControlTypeId] {
-            let of_kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))?;
-            clickable = uia.CreateOrCondition(&clickable, &of_kind)?;
-        }
-        let visible = uia.CreateAndCondition(&is(UIA_IsOffscreenPropertyId, false)?, &is(UIA_IsEnabledPropertyId, true)?)?;
-        // Containers are often keyboard-focusable too, but nobody means to click a whole list or pane.
-        // Groups are not on the list: web apps (Postman) report their buttons as groups, and a group
-        // around other clickable things gives way to them anyway (see `hints::targets`).
-        let mut container = uia.CreateFalseCondition()?;
-        for kind in [
-            UIA_ListControlTypeId,
-            UIA_TreeControlTypeId,
-            UIA_PaneControlTypeId,
-            UIA_ToolBarControlTypeId,
-            UIA_DataGridControlTypeId,
-            UIA_TableControlTypeId,
-            UIA_HeaderControlTypeId,
-            UIA_WindowControlTypeId,
-            UIA_DocumentControlTypeId,
-            UIA_StatusBarControlTypeId,
-            UIA_TitleBarControlTypeId,
-            UIA_MenuBarControlTypeId,
-            UIA_ScrollBarControlTypeId,
-        ] {
-            let of_kind = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))?;
-            container = uia.CreateOrCondition(&container, &of_kind)?;
-        }
-        // Chrome reports a tab group's name as a tab list too, but one that opens and closes.
-        let tab_list = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TabControlTypeId.0))?;
-        let plain_tab_list = uia.CreateAndCondition(&tab_list, &is(UIA_IsExpandCollapsePatternAvailablePropertyId, false)?)?;
-        container = uia.CreateOrCondition(&container, &plain_tab_list)?;
-        // Scroll bars come along so their arrows and track, which are buttons, can be left out.
-        let scroll_bar = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_ScrollBarControlTypeId.0))?;
-        let target = uia.CreateAndCondition(&clickable, &uia.CreateNotCondition(&container)?)?;
-        let text = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(UIA_TextControlTypeId.0))?;
-        let wanted = uia.CreateOrCondition(&uia.CreateOrCondition(&target, &scroll_bar)?, &text)?;
-        let condition = uia.CreateAndCondition(&visible, &wanted)?;
+        // Apps check every condition on every element, thousands on a long page: ask for what is on screen
+        // and sort it out here (`is_wanted`).
+        let condition = is(UIA_IsOffscreenPropertyId, false)?;
         let open_dialog = uia.CreateAndCondition(&is(UIA_IsDialogPropertyId, true)?, &is(UIA_IsOffscreenPropertyId, false)?)?;
         let modal_dialog = uia.CreateAndCondition(&open_dialog, &is(UIA_WindowIsModalPropertyId, true)?)?;
 
         let app = crate::window::pid_of(hwnd);
-        let debug = DEBUG.load(Ordering::Relaxed);
         let mut log = String::new();
+        let visible = visible_area(hwnd);
+        // Explorer's split buttons are mostly text, with a thin arrow at the end.
+        let in_terminal = class_of(hwnd) == TERMINAL_CLASS;
         let mut popups: HashMap<isize, HashSet<Rect>> = HashMap::new();
         let mut under_popup = |element: Rect, at: POINT| {
             let Some(popup) = popup_at(hwnd, app, at) else { return false };
@@ -144,24 +134,32 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
             // Electron stacks windows that report nothing of their own: those hide nothing.
             !inside.is_empty() && !inside.contains(&element)
         };
-        let find = |scope: &IUIAutomationElement, condition: &IUIAutomationCondition| scope.FindAllBuildCache(TreeScope_Descendants, condition, &cache);
+        let find = |scope: &IUIAutomationElement, condition: &IUIAutomationCondition| scope.FindAllBuildCache(TreeScope_Subtree, condition, &cache);
+        let rows = || long_lists.iter().flat_map(LongList::rows).filter(|&(l, t, r, b)| shows(hwnd, app, POINT { x: (l + r) / 2, y: (t + b) / 2 }));
         let mut rects_from = |found: IUIAutomationElementArray| -> Result<Vec<(Rect, Kind)>> {
             let mut rects = Vec::new();
             for i in 0..found.Length()? {
                 let Ok(element) = found.GetElement(i) else { continue };
+                if !is_wanted(&element) {
+                    continue;
+                }
                 let Ok(rect) = element.CachedBoundingRectangle() else { continue };
                 let kind = element.CachedControlType().unwrap_or_default();
+                let element_box = (rect.left, rect.top, rect.right, rect.bottom);
+                let part = crate::hints::shown_part(element_box, visible).unwrap_or_default();
                 // Covered by another window (menus, overlays, other apps): not clickable here.
-                let shown = center(rect).is_some_and(|c| shows(hwnd, app, c) && !under_popup((rect.left, rect.top, rect.right, rect.bottom), c));
+                let shown = center(RECT { left: part.0, top: part.1, right: part.2, bottom: part.3 }).is_some_and(|c| shows(hwnd, app, c) && !under_popup(element_box, c));
                 if debug {
                     let name = element.CachedName().map(|n| n.to_string()).unwrap_or_default();
                     let fate = if shown { "" } else { "  [covered or empty]" };
-                    let r = (rect.left, rect.top, rect.right, rect.bottom);
+                    let r = element_box;
                     log += &format!("type {:5}  {r:?}  {name:?}{fate}\n", kind.0);
                 }
                 if shown {
                     let kind = if kind == UIA_TreeItemControlTypeId || kind == UIA_ListItemControlTypeId {
                         Kind::Item
+                    } else if kind == UIA_SplitButtonControlTypeId && in_terminal {
+                        Kind::SplitButton
                     } else if kind == UIA_ButtonControlTypeId || kind == UIA_SplitButtonControlTypeId {
                         Kind::Button
                     } else if kind == UIA_DataItemControlTypeId {
@@ -172,14 +170,14 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
                         Kind::ScrollBar
                     } else if kind == UIA_HyperlinkControlTypeId {
                         Kind::Link
-                    } else if kind == UIA_TextControlTypeId && !clicks.iter().any(|&id| cached_true(&element, id)) {
+                    } else if kind == UIA_TextControlTypeId && !CLICKS.iter().any(|&id| cached_true(&element, id)) {
                         Kind::Text
                     } else if CONTROLS.contains(&kind) {
                         Kind::Control
                     } else {
                         Kind::Generic
                     };
-                    rects.push(((rect.left, rect.top, rect.right, rect.bottom), kind));
+                    rects.push((part, kind));
                 }
             }
             Ok(rects)
@@ -205,21 +203,29 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         // something in it is clickable. Non-modal dialogs (cookie banners: aria-modal="false") sit
         // beside the page, so unless they hold the focus they must not hide it (Smartsheet sign-up).
         let focused = focused_dialog(&uia);
-        // Walking the tree is what costs time (half a second on a long page), so ask once for the elements
-        // and any modal; only a modal needs the walks below.
+        // Walking the tree is what costs time (a third of a second on a long page), so ask once for the
+        // elements and any modal; only a modal needs the walks below.
         if focused.is_none() && !debug {
-            let found = find(&in_view, &uia.CreateOrCondition(&condition, &modal_dialog)?)?;
+            let found = scopes.iter().map(|scope| find(scope, &condition)).collect::<Result<Vec<_>>>()?;
             let is_modal = |e: IUIAutomationElement| cached_true(&e, UIA_IsDialogPropertyId) && cached_true(&e, UIA_WindowIsModalPropertyId);
-            if !(0..found.Length()?).any(|i| found.GetElement(i).is_ok_and(is_modal)) {
-                let rects = rects_from(found)?;
+            let holds_modal = |found: &IUIAutomationElementArray| (0..found.Length().unwrap_or(0)).any(|i| found.GetElement(i).is_ok_and(is_modal));
+            if !found.iter().any(holds_modal) {
+                let mut rects = Vec::new();
+                for found in found {
+                    rects.extend(rects_from(found)?);
+                }
+                rects.extend(rows().map(|row| (row, Kind::Item)));
                 if !rects.is_empty() {
                     return Ok(rects);
                 }
             }
         }
-        let found_dialogs = in_view.FindAll(TreeScope_Descendants, &modal_dialog)?;
-        let mut dialogs: Vec<IUIAutomationElement> =
-            (0..found_dialogs.Length()?).rev().filter_map(|i| found_dialogs.GetElement(i).ok()).collect();
+        let mut dialogs: Vec<IUIAutomationElement> = Vec::new();
+        for scope in &scopes {
+            let found = scope.FindAll(TreeScope_Subtree, &modal_dialog)?;
+            dialogs.extend((0..found.Length()?).filter_map(|i| found.GetElement(i).ok()));
+        }
+        dialogs.reverse();
         if let Some(focused) = &focused {
             dialogs.insert(0, focused.clone());
         }
@@ -261,7 +267,14 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         }
         let mut result = match result {
             Some(rects) => rects,
-            None => rects_from(find(&in_view, &condition)?)?,
+            None => {
+                let mut rects = Vec::new();
+                for scope in &scopes {
+                    rects.extend(rects_from(find(scope, &condition)?)?);
+                }
+                rects.extend(rows().map(|row| (row, Kind::Item)));
+                rects
+            }
         };
         // After a minimize, Chromium can lose the page from the outer window's tree while the page's
         // own window still has it: read from there too.
@@ -301,6 +314,101 @@ pub fn clickable_rects(hwnd: HWND) -> Result<Vec<(Rect, Kind)>> {
         }
         Ok(result)
     }
+}
+
+/// A classic Windows list too long to read through UI Automation, which lists every row, on screen or not:
+/// that froze Everything (700,000 files) for minutes.
+struct LongList {
+    window: HWND,
+    area: Rect,
+}
+
+const LONG_LIST: isize = 500;
+
+/// Asks a list for a number; None when its app doesn't answer.
+fn ask_list(list: HWND, message: u32, wparam: usize, lparam: isize) -> Option<isize> {
+    let mut answer = 0usize;
+    let sent = unsafe { SendMessageTimeoutW(list, message, WPARAM(wparam), LPARAM(lparam), SMTO_ABORTIFHUNG, 200, Some(&mut answer)) };
+    (sent.0 != 0).then_some(answer as isize)
+}
+
+fn long_lists(windows: &[(HWND, String)]) -> Vec<LongList> {
+    let is_long = |list: HWND| ask_list(list, LVM_GETITEMCOUNT, 0, 0).is_some_and(|count| count > LONG_LIST);
+    windows
+        .iter()
+        // .NET apps put it in a longer name (WindowsForms10.SysListView32.app…).
+        .filter(|(window, class)| class.contains("SysListView32") && unsafe { IsWindowVisible(*window) }.as_bool() && is_long(*window))
+        .filter_map(|&(window, _)| Some(LongList { window, area: client_area(window).ok()? }))
+        .collect()
+}
+
+impl LongList {
+    /// The rows on screen; none in icon views, which have no rows.
+    fn rows(&self) -> Vec<Rect> {
+        let rows = || {
+            let style = unsafe { GetWindowLongW(self.window, GWL_STYLE) } as u32;
+            if style & LVS_TYPEMASK != LVS_REPORT {
+                return None;
+            }
+            let count = ask_list(self.window, LVM_GETITEMCOUNT, 0, 0)?;
+            let first = ask_list(self.window, LVM_GETTOPINDEX, 0, 0)?;
+            // The other row messages need memory in the app's own process.
+            let height_of = |rows: usize| ask_list(self.window, LVM_APPROXIMATEVIEWRECT, rows, -1).map(|size| (size >> 16) & 0xFFFF);
+            let row_height = height_of(2)? - height_of(1)?;
+            Some(crate::hints::list_rows(self.area, self.header_bottom(), row_height as i32, (count - first) as i32))
+        };
+        rows().unwrap_or_default()
+    }
+
+    fn header(&self) -> Option<HWND> {
+        unsafe { FindWindowExW(self.window, None, w!("SysHeader32"), None) }.ok().filter(|&h| unsafe { IsWindowVisible(h) }.as_bool())
+    }
+
+    fn header_bottom(&self) -> i32 {
+        self.header().and_then(|header| client_area(header).ok()).map_or(self.area.1, |header| header.3)
+    }
+}
+
+/// The parts of `scope` around `lists`, and the lists' column headers. `scope` itself when there are none.
+fn outside_lists(uia: &IUIAutomation, scope: &IUIAutomationElement, lists: &[LongList]) -> Result<Vec<IUIAutomationElement>> {
+    if lists.is_empty() {
+        return Ok(vec![scope.clone()]);
+    }
+    unsafe {
+        let everything = uia.CreateTrueCondition()?;
+        let mut parts: Vec<_> = lists.iter().filter_map(|list| uia.ElementFromHandle(list.header()?).ok()).collect();
+        let mut holders = vec![scope.clone()];
+        while let Some(holder) = holders.pop() {
+            let children = holder.FindAll(TreeScope_Children, &everything)?;
+            for i in 0..children.Length()? {
+                let Ok(child) = children.GetElement(i) else { continue };
+                let window = child.CurrentNativeWindowHandle().unwrap_or_default();
+                if lists.iter().any(|list| list.window == window) {
+                    continue;
+                }
+                let holds_list = !window.is_invalid() && lists.iter().any(|list| IsChild(window, list.window).as_bool());
+                if holds_list { holders.push(child) } else { parts.push(child) }
+            }
+        }
+        Ok(parts)
+    }
+}
+
+/// Whether an on-screen `element` matters to labels: it can be clicked, or it helps to place them (plain
+/// text, and scroll bars, so their arrows and track, which are buttons, can be left out).
+fn is_wanted(element: &IUIAutomationElement) -> bool {
+    let kind = unsafe { element.CachedControlType() }.unwrap_or_default();
+    if !cached_true(element, UIA_IsEnabledPropertyId) || CONTAINERS.contains(&kind) {
+        return false;
+    }
+    // Chrome reports a tab group's name as a tab list too, but one that opens and closes.
+    if kind == UIA_TabControlTypeId {
+        return cached_true(element, UIA_IsExpandCollapsePatternAvailablePropertyId);
+    }
+    // Apps seen only through the old accessibility layer (MSAA) offer none of the patterns: Excel's
+    // sheet tabs and their arrows. Tabs and buttons are there to be clicked anyway.
+    [UIA_TabItemControlTypeId, UIA_ButtonControlTypeId, UIA_ScrollBarControlTypeId, UIA_TextControlTypeId].contains(&kind)
+        || CLICKS.iter().any(|&id| cached_true(element, id))
 }
 
 /// The window showing a notification toast, if one is up, and the toast itself: the window has a
@@ -345,11 +453,13 @@ pub fn takes_click(target: Rect, element: Rect) -> bool {
             let cache = uia.CreateCacheRequest()?;
             cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
             let walker = uia.RawViewWalker()?;
+            // `element` came cut to the window.
+            let visible = visible_area(GetAncestor(WindowFromPoint(at), GA_ROOT));
             let lands_on_it = || -> Result<bool> {
                 let mut hit = uia.ElementFromPointBuildCache(at, &cache)?;
                 for _ in 0..64 {
                     let r = hit.CachedBoundingRectangle()?;
-                    let hit_rect = (r.left, r.top, r.right, r.bottom);
+                    let hit_rect = crate::hints::cut((r.left, r.top, r.right, r.bottom), visible);
                     // A box around the element was hit beside it, and so were that box's parents.
                     if crate::hints::cut(element, hit_rect) == element {
                         return Ok(hit_rect == element);
@@ -360,15 +470,16 @@ pub fn takes_click(target: Rect, element: Rect) -> bool {
                 Ok(false)
             };
             // Chromium answers the first question with a guess and asks the page meanwhile; the page's own
-            // answer is there for a later one (5 ms is too soon, 15 ms mostly enough). A lost label is worse
-            // than a stray one, so "covered" has to come twice.
+            // answer is there for a later one (5 ms is too soon, 15 ms mostly enough, a busy page can need
+            // 100 ms). A lost label is worse than a stray one, so "covered" has to come three times.
             let _ = uia.ElementFromPointBuildCache(at, &cache);
-            std::thread::sleep(Duration::from_millis(20));
-            if lands_on_it()? {
-                return Ok(true);
+            for wait in [20, 40, 100] {
+                std::thread::sleep(Duration::from_millis(wait));
+                if lands_on_it()? {
+                    return Ok(true);
+                }
             }
-            std::thread::sleep(Duration::from_millis(40));
-            lands_on_it()
+            Ok(false)
         }
     };
     check().unwrap_or(true)
@@ -389,6 +500,7 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
         let root = uia.ElementFromHandle(hwnd)?;
         let _ = root.FindAll(TreeScope_Children, &uia.CreateTrueCondition()?);
         let in_view = in_view(&uia, &root)?;
+        let long_lists = long_lists(&child_windows);
 
         let cache = uia.CreateCacheRequest()?;
         cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
@@ -443,7 +555,13 @@ pub fn scrollable_rects(hwnd: HWND) -> Result<Vec<(Rect, f64)>> {
             }
             Ok(rects)
         };
-        let mut result = rects_in(&in_view)?;
+        let mut result = Vec::new();
+        for scope in outside_lists(&uia, &in_view, &long_lists)? {
+            result.extend(rects_in(&scope)?);
+        }
+        let shown_lists = long_lists.iter().map(|list| list.area).filter(|a| shows(hwnd, app, POINT { x: (a.0 + a.2) / 2, y: (a.1 + a.3) / 2 }));
+        // It hides nearly all of its rows.
+        result.extend(shown_lists.map(|area| (area, 1.0)));
         for (page, class) in &child_windows {
             if result.is_empty() && class == "Chrome_RenderWidgetHostHWND" {
                 if let Ok(page_root) = uia.ElementFromHandle(*page) {
@@ -521,6 +639,25 @@ pub fn scrolls_at(hwnd: HWND, at: POINT) -> bool {
     shows(hwnd, crate::window::pid_of(hwnd), at) && scrolling_parent().unwrap_or(false)
 }
 
+/// The Windows Terminal pane (split) with the keyboard focus. None in other apps, while the focus is
+/// elsewhere (command palette, search box), or when another window covers the pane's centre.
+pub fn focused_terminal_pane(hwnd: HWND) -> Option<Rect> {
+    if class_of(hwnd) != TERMINAL_CLASS {
+        return None;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let focused = uia.GetFocusedElement().ok()?;
+        if focused.CurrentClassName().ok()?.to_string() != "TermControl" {
+            return None;
+        }
+
+        let r = focused.CurrentBoundingRectangle().ok()?;
+        shows(hwnd, crate::window::pid_of(hwnd), center(r)?).then_some((r.left, r.top, r.right, r.bottom))
+    }
+}
+
 /// Where the path or address of something to copy comes from.
 pub enum Source {
     Address(String),
@@ -560,7 +697,7 @@ pub fn copy_sources(hwnd: HWND, exe: &str) -> Result<Vec<(Rect, Source)>> {
         let app = crate::window::pid_of(hwnd);
         let window = client_area(hwnd)?;
         let sources_in = |scope: &IUIAutomationElement| -> Result<Vec<(Rect, Source)>> {
-            let found = scope.FindAllBuildCache(TreeScope_Descendants, &condition, &cache)?;
+            let found = scope.FindAllBuildCache(TreeScope_Subtree, &condition, &cache)?;
             let mut sources = Vec::new();
             for i in 0..found.Length()? {
                 let Ok(element) = found.GetElement(i) else { continue };
@@ -585,7 +722,10 @@ pub fn copy_sources(hwnd: HWND, exe: &str) -> Result<Vec<(Rect, Source)>> {
             }
             Ok(sources)
         };
-        let mut sources = sources_in(&in_view)?;
+        let mut sources = Vec::new();
+        for scope in outside_lists(&uia, &in_view, &long_lists(&child_windows))? {
+            sources.extend(sources_in(&scope)?);
+        }
         for (page, class) in &child_windows {
             if sources.is_empty() && class == "Chrome_RenderWidgetHostHWND" {
                 sources = sources_in(&uia.ElementFromHandle(*page)?)?;
@@ -843,13 +983,30 @@ fn popup_at(hwnd: HWND, app: u32, c: POINT) -> Option<HWND> {
     (top != hwnd && crate::window::pid_of(top) == app).then_some(top)
 }
 
-/// Rectangles of the elements in `window` that match `condition`.
+/// Rectangles of the elements in `window` that match `condition` and matter to labels.
 fn rects_of(uia: &IUIAutomation, window: HWND, condition: &IUIAutomationCondition, cache: &IUIAutomationCacheRequest) -> Result<HashSet<Rect>> {
     unsafe {
         let found = uia.ElementFromHandle(window)?.FindAllBuildCache(TreeScope_Subtree, condition, cache)?;
-        let rects = (0..found.Length()?).filter_map(|i| found.GetElement(i).ok()?.CachedBoundingRectangle().ok());
+        let wanted = (0..found.Length()?).filter_map(|i| found.GetElement(i).ok()).filter(is_wanted);
+        let rects = wanted.filter_map(|e| e.CachedBoundingRectangle().ok());
         Ok(rects.map(|r| (r.left, r.top, r.right, r.bottom)).collect())
     }
+}
+
+/// The part of `hwnd` on its screen: maximized, it reaches a few pixels past the edges.
+fn visible_area(hwnd: HWND) -> Rect {
+    let mut window = RECT::default();
+    let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        let _ = GetWindowRect(hwnd, &mut window);
+        let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor);
+    }
+    let window = (window.left, window.top, window.right, window.bottom);
+    if !unsafe { IsZoomed(hwnd) }.as_bool() {
+        return window;
+    }
+    let screen = monitor.rcWork;
+    crate::hints::cut(window, (screen.left, screen.top, screen.right, screen.bottom))
 }
 
 /// Where `hwnd` draws its content, in screen pixels. Its window rectangle is no good here: maximized, it

@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `/tr` reopens the tab closed last in Chrome, Firefox, Antigravity and Windows Terminal.
+
+### Fixed
+
+- In Windows Terminal, `j` `k` `h` `l` (and `/mj` `/mk` `/mh` `/ml`) scroll the split pane with the focus. After `Alt` + arrow switched panes, they kept scrolling the one under the pointer. A pane picked with `/ms` still scrolls until the focus moves.
+- Labels, `/ms` and the scroll chords no longer freeze apps with very long lists, such as Everything with 700,000 files. chord read every row; now it reads only those on screen.
+- Every Windows Terminal tab gets a label; the first one lost its label to the window's icon. The arrow beside `+` gets its own.
+- Cards and rows cut off by the edge of the window get a label on the part that shows (YouTube Shorts, Google Docs).
+- A label that would cover a neighbour's moves beside it instead of going missing (Hacker News' vote arrows).
+- On busy pages, buttons no longer lose their label because the page was slow to say what is on top (ChatGPT's search and sidebar buttons).
+- Rows in File Explorer's details view get one label, not a second one on the last column.
+
+### Changed
+
+- Labels show faster on long pages and in File Explorer: chord asks apps only for what is on screen.
+- `fg` in LazyVim opens source control (lazygit), as in Antigravity. `fs` still searches in files.
+
+### Removed
+
+- `tn` / `tp` in Windows Terminal: use `/tj` / `/tk`, as in every other app. They looked like `/tn`, which opens a tab.
+
 ## [0.13.3] - 2026-12-30
 
 ### Fixed

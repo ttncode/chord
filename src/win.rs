@@ -269,6 +269,8 @@ struct Hints {
     /// Labels of targets found covered, for those they held back.
     freed: Vec<String>,
     toast: Option<Toast>,
+    /// Where each target's label goes.
+    places: Vec<(hints::Rect, (i32, i32))>,
 }
 
 /// A notification toast labelled along with the taskbar.
@@ -337,13 +339,13 @@ impl Hints {
         // Labels change after a drop, and so do their widths: check again until nothing drops.
         // Scroll area labels sit apart (see `spot`), so none drop.
         let mut rects = rects;
-        let labels = loop {
+        let (labels, places) = loop {
             let labels = hints::labels(rects.len());
-            let kept = hints::unstack(rects.clone(), &panel::hint_sizes(area, &labels));
-            if areas || kept.len() == rects.len() {
-                break labels;
+            let places = hints::place_labels(&rects, &panel::hint_sizes(area, &labels));
+            if areas || places.len() == rects.len() {
+                break (labels, places);
             }
-            rects = kept;
+            rects = places.into_iter().map(|(r, _)| r).collect();
         };
         let targets = rects.into_iter().zip(labels).collect::<Vec<_>>();
         let toast = toast.map(|(window, visible)| Toast::place_labels(window, visible, area, &targets));
@@ -363,10 +365,10 @@ impl Hints {
             pages.iter().any(|p| (p.0..p.2).contains(&x) && (p.1..p.3).contains(&y))
         };
         let overlaps = (!elements.is_empty()).then(|| hints::Overlaps::new(elements, in_page));
-        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources, overlaps, freed: Vec::new(), toast })
+        Some(Self { key: key.to_string(), kind, area, targets, hint, areas, sources, overlaps, freed: Vec::new(), toast, places })
     }
 
-    /// Checks one label (up to 0.1 s) and takes it off the screen when the page draws something over its
+    /// Checks one label (up to 0.2 s) and takes it off the screen when the page draws something over its
     /// element. Labels show before this: a page with a popup open can need seconds of checks.
     fn check_next(&mut self, typed: &str) {
         let Some(overlaps) = &mut self.overlaps else { return };
@@ -381,23 +383,25 @@ impl Hints {
         }
         match shown {
             Some(i) if !takes_click => self.freed.push(self.targets.remove(i).1),
-            None if takes_click && self.has_room(target) => {
+            None if takes_click => {
+                let Some(places) = self.places_with(target) else { return };
                 let Some(label) = self.freed.pop() else { return };
                 self.targets.push((target, label));
+                self.places = places;
             }
             _ => return,
         }
         self.show(typed);
     }
 
-    /// Whether a label on `target` would leave the ones on screen readable.
-    fn has_room(&self, target: hints::Rect) -> bool {
-        let Some(label) = self.freed.last() else { return false };
+    /// Where the labels go with one more, on `target`; None when that one finds no room.
+    fn places_with(&self, target: hints::Rect) -> Option<Vec<(hints::Rect, (i32, i32))>> {
+        let label = self.freed.last()?;
         let (mut rects, mut labels): (Vec<_>, Vec<_>) = self.targets.iter().cloned().unzip();
         rects.push(target);
         labels.push(label.clone());
-        let count = rects.len();
-        hints::unstack(rects, &panel::hint_sizes(self.area, &labels)).len() == count
+        let places = hints::place_labels(&rects, &panel::hint_sizes(self.area, &labels));
+        (places.len() == rects.len()).then_some(places)
     }
 
     fn show(&self, typed: &str) {
@@ -408,11 +412,15 @@ impl Hints {
             .filter(|(_, label)| label.starts_with(typed))
             .map(|&(r, ref label)| {
                 let around_toast = self.toast.as_ref().and_then(|t| t.spot(r));
-                let (x, y) = around_toast.unwrap_or_else(|| if self.areas { self.spot(r) } else { (r.0, r.1) });
+                let (x, y) = around_toast.unwrap_or_else(|| if self.areas { self.spot(r) } else { self.place(r) });
                 (POINT { x, y }, label.clone())
             })
             .collect();
         panel::show_hints(self.area, visible, typed);
+    }
+
+    fn place(&self, r: hints::Rect) -> (i32, i32) {
+        self.places.iter().find(|(target, _)| *target == r).map_or((r.0, r.1), |&(_, place)| place)
     }
 
     fn spot(&self, r: hints::Rect) -> (i32, i32) {
@@ -445,7 +453,7 @@ impl Hints {
                         window::move_pointer(x, y);
                         // A picked area is the choice: the next scroll must not aim at a bigger one.
                         let front = unsafe { GetForegroundWindow() };
-                        *AIMED.lock().unwrap_or_else(|e| e.into_inner()) = Some((front.0 as isize, (x, y)));
+                        *AIMED.lock().unwrap_or_else(|e| e.into_inner()) = Some((front.0 as isize, (x, y), uia::focused_terminal_pane(front)));
                     }
                     Mouse::Hover => window::move_pointer(x, y),
                     Mouse::Copy(part) => self.copy(r, part),
@@ -1059,36 +1067,41 @@ fn run_action(action: &Action) {
     }
 }
 
-/// (window, pointer) `aim_wheel` last checked, or a label pick chose: tapping `j` again doesn't scan again.
-static AIMED: std::sync::Mutex<Option<(isize, (i32, i32))>> = std::sync::Mutex::new(None);
+/// (window, pointer, focused terminal pane) `aim_wheel` last checked, or a label pick chose: tapping `j`
+/// again doesn't scan again, and a picked terminal pane stays until the focus moves to another.
+static AIMED: std::sync::Mutex<Option<(isize, (i32, i32), Option<hints::Rect>)>> = std::sync::Mutex::new(None);
 
 /// The wheel scrolls what is under the pointer, not what has focus: a pointer resting on a page header,
 /// a sidebar or another window scrolls nothing. Moves it onto the biggest scroll area of the window in
-/// front, unless it is already on one.
+/// front, unless it is already on one. In Windows Terminal, onto the pane with the focus: Alt+arrows
+/// switch panes and leave the pointer on the old one.
 fn aim_wheel() {
     let mut p = POINT::default();
     let hwnd = unsafe {
         let _ = GetCursorPos(&mut p);
         GetForegroundWindow()
     };
+    let pane = uia::focused_terminal_pane(hwnd);
     let mut checked = AIMED.lock().unwrap_or_else(|e| e.into_inner());
     // `move_pointer` rounds: the pointer can rest a pixel off.
     let rests_at = |(x, y): (i32, i32)| (x - p.x).abs() <= 1 && (y - p.y).abs() <= 1;
-    if checked.is_some_and(|(window, at)| window == hwnd.0 as isize && rests_at(at)) {
+    if checked.is_some_and(|(window, at, focused)| window == hwnd.0 as isize && rests_at(at) && focused == pane) {
         return;
     }
-    if uia::scrolls_at(hwnd, p) {
-        *checked = Some((hwnd.0 as isize, (p.x, p.y)));
+    if pane.is_none() && uia::scrolls_at(hwnd, p) {
+        *checked = Some((hwnd.0 as isize, (p.x, p.y), pane));
         return;
     }
+    // Terminal panes report no scroll pattern, so the scan would find none.
+    let found = pane.map_or_else(|| uia::scrollable_rects(hwnd), |pane| Ok(vec![(pane, hints::MAIN)]));
     // An empty read may be a browser still building its tree: check again next time.
-    let Ok(rects) = uia::scrollable_rects(hwnd) else { return };
+    let Ok(rects) = found else { return };
     if rects.is_empty() {
         return;
     }
     let (x, y) = hints::aim(rects, (p.x, p.y)).unwrap_or((p.x, p.y));
     window::move_pointer(x, y);
-    *checked = Some((hwnd.0 as isize, (x, y)));
+    *checked = Some((hwnd.0 as isize, (x, y), pane));
 }
 
 fn run_shell(command: &str) {

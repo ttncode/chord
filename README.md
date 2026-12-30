@@ -38,7 +38,7 @@ Inside chord mode:
 | `Esc` | Clear the letters |
 | `Caps Lock` | Run the typed chord and stay in chord mode; with nothing typed, run the last chord again (`/mj⇪⇪` scrolls down three times) |
 | `Shift` + letter | Run the typed letters plus this letter, keep the typed letters (`t` then `Shift`+`t`,`s`,`p` runs `tt`, `ts`, `tp`) |
-| `j` `k` `h` `l` (nothing typed) | Scroll down / up / left / right. Tap again to scroll again (`j j j k`), or hold to glide. If the pointer isn't on a scrolling area of the window in front, it first moves to the biggest one |
+| `j` `k` `h` `l` (nothing typed) | Scroll down / up / left / right. Tap again to scroll again (`j j j k`), or hold to glide. If the pointer isn't on a scrolling area of the window in front, it first moves to the biggest one. In Windows Terminal it moves to the split pane with the focus |
 | Arrow keys | Move the mouse pointer: a tap nudges it, holding glides it slowly, then faster. Two arrows go diagonal. Then click with `/mc`, `/mr`, `/md` |
 | Ctrl / Alt / Win + key | Passed to the app as a normal shortcut |
 | `//` or `Tab` | Search chords by description or keys when you forgot one. Let go of Caps Lock and Space and type words (`downloads` finds "Open Downloads folder"). `Down` / `Up` pick, `Enter` runs, `Esc` closes. Label chords (`;`) only show their keys here. Search closes when another window comes in front or after 15 s without a key |
@@ -103,12 +103,12 @@ Built into `chord.exe` from the files in [`chords/`](chords), so an update bring
 | File | Chords |
 |---|---|
 | `global.toml` | Copy from a labelled file or link: `cpa` full path or address · `cpr` path in the project or site · `cpf` name. Apps: `/a` Antigravity · `/t` Terminal · `/c` Chrome · `/f` Firefox · `/p` Postman · `/b` Bruno · `/dbx` DBX · `/m` Mattermost · `/n` Notelet · `/ft` Boost Focus Timer · `/o` Outlook · `/g` Everything · `/=` Notepad++ · `/x` Excel · `/w` Word · `/e` new File Explorer · `/ed` Downloads. Window: `/wh` `/wl` `/wk` `/wj` halves (tap the last letter again for 2/3, then 1/3) · `/wf` maximize · `/wc` center · `/wp` padded focus · `/wu` `/wi` `/wm` `/w,` quarters · `/w1` `/w2` `/w3` thirds · `/w4` `/w5` `/w6` 25/50/25 columns · `/w[` `/w]` left / right master · `/wn` minimize · `/wq` / `/wx` close · `/wg` move with the arrow keys. Desktops: `/dh` `/dl` move the window in front to the previous / next desktop and follow it (switch with Windows' own `Win+Ctrl+Left/Right`) · `/dn` new · `/dx` close. System: `/ss` screenshot of an area · `/sf` screenshot of the full screen (saved in `Pictures\Screenshots`) · with [ShareX](https://getsharex.com) installed: `/sc` start / stop recording the current window, `/sa` the full screen (first set Task settings → Capture → Preconfigured region to your screen size), `/sq` stop either recording (on Windows 10, if `/sc` reports that the capture target changed size, turn off Task settings → Screen recorder → Use built-in screen recorder), `/sp` scrolling screenshot of a page · `/sv` clipboard · `/se` emoji · `/sl` lock · `/st` Task Manager · `/si` `/sw` `/sb` `/sd` `/sk` Settings pages · `/sn` notifications · `/sr` Run · `/sx` power menu · `/r` DeepL. Media: `/vj` `/vk` volume · `/vm` mute · `/vp` play · `/vh` `/vl` tracks. Mouse: `/mc` `/mr` `/md` `/m3` `/mm` clicks (`/m3` triple-click) · `/mh` `/mj` `/mk` `/ml` scroll · `/mp` `/mn` back / forward · `/mt` `/mb` top / bottom · `/ms` pick the area `j` `k` scroll · `/mg` hold / drop the left button (drag). Labels: `;` click · `'` right-click · `[` middle-click (new tab) · `]` double-click (open a file in Explorer) · `=` drag (pick up, then drop) · `/mo` hover |
-| `antigravity.toml` | `mf` `me` `ms` `mv` `mg` `mr` `mt` `mh` menus (File, Edit, Selection, View, Go, Run, Terminal, Help) · `gd` go to definition · `gf` / `ff` find a file · `cp` command palette · `fe` focus Explorer · `ts` toggle sidebar · `ca` collapse folders · `tt` toggle terminal · `fs` search in files · `fg` source control · `fd` focus editor · `/tj` `/tk` `/tn` tabs |
-| `windows-terminal.toml` | `nt` new tab · `cx` close pane · `tn` / `tp` next / previous tab (set the tab switcher to "In order") · `sv` / `sh` split right / down · `/tn` `/tx` `/td` new / close / duplicate tab |
-| `chrome.toml`, `firefox.toml` | `/td` duplicate tab (loads the same address in a new tab, without its history) · Chrome only: `/tw` move the tab to a new window |
+| `antigravity.toml` | `mf` `me` `ms` `mv` `mg` `mr` `mt` `mh` menus (File, Edit, Selection, View, Go, Run, Terminal, Help) · `gd` go to definition · `gf` / `ff` find a file · `cp` command palette · `fe` focus Explorer · `ts` toggle sidebar · `ca` collapse folders · `tt` toggle terminal · `fs` search in files · `fg` source control · `fd` focus editor · `/tj` `/tk` `/tn` `/tr` tabs |
+| `windows-terminal.toml` | `nt` new tab · `cx` close pane · `sv` / `sh` split right / down · `/tj` `/tk` next / previous tab (set the tab switcher to "In order") · `/tn` `/tx` `/td` `/tr` new / close / duplicate / reopen closed tab |
+| `chrome.toml`, `firefox.toml` | `/td` duplicate tab (loads the same address in a new tab, without its history) · `/tr` reopen closed tab · Chrome only: `/tw` move the tab to a new window |
 | `explorer.toml` | `cp` copy the selected file's path; `;`, a file's label and `cp` in one hold |
 | `excel.toml` | `tn` / `tp` next / previous sheet (Excel doesn't report where its sheet tabs are, so labels can't reach them) · `/tj` `/tk` the same, `/tn` new sheet |
-| `lazyvim.toml` | `fe` explorer · `ff` find files · `fg` / `fs` search in files · `bd` delete buffer (Normal mode) |
+| `lazyvim.toml` | `fe` explorer · `ff` find files · `fs` search in files · `fg` source control (needs lazygit) · `bd` delete buffer (Normal mode) |
 
 LazyVim chords need Neovim to put "nvim" in the window title. Add this to your Neovim config (e.g. `lua/config/options.lua`):
 
@@ -199,13 +199,16 @@ Panel and tray:
 
 Chord mode keys:
 - [ ] In Antigravity: `ts` then `Caps` toggles the sidebar and stays in chord mode; `Caps` again toggles it back.
-- [ ] In Windows Terminal: `t` then `Shift`+`n` opens a new tab (`tn`… runs next tab) while the panel still shows `t`.
+- [ ] In Windows Terminal with two split panes: with the pointer on the left one, `Alt+Right` then `j` / `k` scrolls the right one, and `Alt+Left` then `j` / `k` the left one again. After `/ms` picks the pane without the focus, `j` scrolls the picked one.
+- [ ] In Windows Terminal: `s` then `Shift`+`v` splits the pane to the right while the panel still shows `s`. `/tr` brings back the tab closed last.
 
 Windows and mouse:
 - [ ] `/a` switches to Antigravity (starts it when closed); with two Antigravity windows, `/a` again switches to the other one.
 - [ ] `/mc` clicks at the pointer, `/mj` scrolls down.
 
 Hints:
+- [ ] `;` in Everything with an empty search shows labels on the files on screen at once, and Everything keeps responding.
+- [ ] `;` in Windows Terminal labels every tab, `+` and the arrow beside it.
 - [ ] `;` in File Explorer shows labels on its buttons; typing one clicks it before Space is let go, and the pointer is back where it was.
 - [ ] `'` on a file in File Explorer, and `/'` on a tray icon: the menu opens at the element, not at the old pointer spot.
 - [ ] With every window minimized (`Win+D`, then click the desktop), `;` labels the desktop's icons; `]` + a label opens one.

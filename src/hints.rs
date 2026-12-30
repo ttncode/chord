@@ -3,6 +3,18 @@
 
 pub const ALPHABET: &str = "sadfjklewcmpgh";
 
+/// The rows a list shows below its header, `count` of them left from the first one on screen.
+pub fn list_rows(list: Rect, header_bottom: i32, row_height: i32, count: i32) -> Vec<Rect> {
+    if row_height <= 0 {
+        return vec![];
+    }
+    (0..count)
+        .map(|i| header_bottom + i * row_height)
+        .take_while(|&top| top < list.3)
+        .map(|top| (list.0, top, list.2, (top + row_height).min(list.3)))
+        .collect()
+}
+
 /// Screen rectangle: left, top, right, bottom.
 pub type Rect = (i32, i32, i32, i32);
 
@@ -26,6 +38,9 @@ const ITEM_WIDTH_PER_HEIGHT: i32 = 4;
 
 /// Space between a toast and its labels, and between those labels, in pixels.
 const TOAST_GAP: i32 = 4;
+
+/// An element cut off by the window's edge needs this much (pixels) on screen for a label.
+const MIN_SHOWN: i32 = 16;
 
 /// Smallest scroll area side worth a label, in pixels.
 const MIN_AREA: i32 = 80;
@@ -55,6 +70,8 @@ pub enum Kind {
     MenuItem,
     /// A scroll bar: neither it nor its arrows get a label, as the scroll chords do its job.
     ScrollBar,
+    /// A button with a second half that opens a menu, reported as one element (Windows Terminal's new tab).
+    SplitButton,
     /// Tree or list item: an open one's box also covers the items nested in it.
     Item,
     /// Table row or cell (web pages report both as data items). A row holding cells gets one label,
@@ -83,7 +100,10 @@ fn targets_with_element(elements: Vec<(Rect, Kind)>) -> Vec<(Rect, Rect)> {
         (a.0 - b.0).abs() <= SAME && (a.1 - b.1).abs() <= SAME && (a.2 - b.2).abs() <= SAME && (a.3 - b.3).abs() <= SAME
     };
     let contains = |a: Rect, b: Rect| a.0 <= b.0 && a.1 <= b.1 && a.2 >= b.2 && a.3 >= b.3 && !same(a, b);
+    // Explorer's last column runs a few pixels past the end of its row.
+    let grown = |r: Rect| (r.0 - SAME, r.1 - SAME, r.2 + SAME, r.3 + SAME);
     let (texts, elements): (Vec<(Rect, Kind)>, Vec<(Rect, Kind)>) = elements.into_iter().partition(|&(_, k)| k == Kind::Text);
+    let elements = split_buttons_in_halves(elements);
     let elements: Vec<(Rect, Kind)> = elements.into_iter().filter(|(r, _)| r.2 - r.0 >= MIN_SIDE && r.3 - r.1 >= MIN_SIDE).collect();
     let strip = |r: Rect| {
         let (w, h) = (r.2 - r.0, r.3 - r.1);
@@ -127,7 +147,7 @@ fn targets_with_element(elements: Vec<(Rect, Kind)>) -> Vec<(Rect, Rect)> {
                 !matches!(k, Kind::Generic | Kind::Cell)
                     && !(k == Kind::Item && kind == Kind::Item)
                     && !(k == Kind::MenuItem && kind == Kind::MenuItem)
-                    && contains(outer, r)
+                    && (contains(outer, r) || k == Kind::Item && kind == Kind::Control && contains(grown(outer), r))
                     && !(k == Kind::Item && kind == Kind::Link && !clicked_by(outer, r))
                     && !apart(i, j)
             });
@@ -156,6 +176,25 @@ fn targets_with_element(elements: Vec<(Rect, Kind)>) -> Vec<(Rect, Rect)> {
     kept.sort_by_key(|(r, _)| (r.1, r.0));
     kept.truncate(MAX_LABELS);
     kept
+}
+
+/// A wide split button that reports no parts of its own becomes two buttons: its middle is the border
+/// between the two, and one label could never reach both.
+fn split_buttons_in_halves(elements: Vec<(Rect, Kind)>) -> Vec<(Rect, Kind)> {
+    let halves = |r: Rect| {
+        let middle = (r.0 + r.2) / 2;
+        [((r.0, r.1, middle, r.3), Kind::Button), ((middle, r.1, r.2, r.3), Kind::Button)]
+    };
+    let reports_parts = |r: Rect| elements.iter().any(|&(part, _)| part != r && cut(part, r) == part);
+    let is_wide = |r: Rect| r.2 - r.0 >= 2 * (r.3 - r.1);
+    elements
+        .iter()
+        .flat_map(|&(r, kind)| match kind {
+            Kind::SplitButton if is_wide(r) && !reports_parts(r) => halves(r).to_vec(),
+            Kind::SplitButton => vec![(r, Kind::Button)],
+            _ => vec![(r, kind)],
+        })
+        .collect()
 }
 
 /// In tree order an element's parts follow it directly. One elsewhere on the screen in between means
@@ -219,20 +258,30 @@ pub fn to_copy<T>(mut found: Vec<(Rect, T)>) -> Vec<(Rect, T)> {
     found
 }
 
-/// `rects` (in label order) without those whose label, of the size in `sizes`, would cover an
-/// earlier kept one's while the two elements overlap too: parts of one thing reported twice.
-/// Labels that touch on neighbouring buttons stay.
-pub fn unstack(rects: Vec<Rect>, sizes: &[(i32, i32)]) -> Vec<Rect> {
-    let cross = |a: Rect, b: Rect| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
-    let pill = |r: Rect, (w, h): (i32, i32)| (r.0, r.1, r.0 + w, r.1 + h);
-    let mut kept: Vec<(Rect, Rect)> = Vec::new();
-    for (&r, &size) in rects.iter().zip(sizes) {
-        let label = pill(r, size);
-        if !kept.iter().any(|&(k, k_label)| cross(k, r) && cross(k_label, label)) {
-            kept.push((r, label));
+/// Where the labels of `rects` (in label order), of the size in `sizes`, go: on each one's top-left
+/// corner. A label that would cover an earlier one there while their elements overlap too is dropped when
+/// one element holds the other (parts of one thing reported twice), else it moves beside the earlier
+/// label. Labels that touch on neighbouring buttons stay.
+pub fn place_labels(rects: &[Rect], sizes: &[(i32, i32)]) -> Vec<(Rect, (i32, i32))> {
+    let holds = |a: Rect, b: Rect| a.0 <= b.0 && a.1 <= b.1 && a.2 >= b.2 && a.3 >= b.3;
+    let mut placed: Vec<(Rect, Rect)> = Vec::new();
+    for (&r, &(width, height)) in rects.iter().zip(sizes) {
+        let label_at = |x: i32| (x, r.1, x + width, r.1 + height);
+        let covered = |label: Rect| placed.iter().find(|&&(other, other_label)| cross(other, r) && cross(other_label, label)).copied();
+        let Some((other, other_label)) = covered(label_at(r.0)) else {
+            placed.push((r, label_at(r.0)));
+            continue;
+        };
+        if holds(other, r) || holds(r, other) {
+            continue;
         }
+
+        let free = |label: &Rect| !placed.iter().any(|&(_, other_label)| cross(other_label, *label));
+        let right = Some(label_at(other_label.2)).filter(|label| label.2 <= r.2);
+        let left = Some(label_at(other_label.0 - width));
+        placed.push((r, right.filter(free).or(left.filter(free)).unwrap_or(label_at(r.0))));
     }
-    kept.into_iter().map(|(r, _)| r).collect()
+    placed.into_iter().map(|(r, label)| (r, (label.0, label.1))).collect()
 }
 
 /// Where labels of `sizes` go around a `toast`: above their button for its top row (settings, close),
@@ -328,6 +377,17 @@ pub fn spot(area: Rect, all: &[Rect]) -> (i32, i32) {
         .filter(free)
         .min_by_key(|&(x, y)| (x - centre.0).pow(2) + (y - centre.1).pow(2))
         .unwrap_or(centre)
+}
+
+/// The part of an element's box that `window` shows, to label and click: a card running on past the bottom
+/// of the page has its middle off screen. None when too little of it shows to hold a label.
+pub fn shown_part(element: Rect, window: Rect) -> Option<Rect> {
+    let part = cut(element, window);
+    if part == element {
+        return Some(element);
+    }
+    let holds_label = |from: i32, to: i32| to - from >= MIN_SHOWN;
+    (holds_label(part.0, part.2) && holds_label(part.1, part.3)).then_some(part)
 }
 
 /// The part of `rect` inside `window`; empty when there is none.
@@ -482,6 +542,14 @@ mod tests {
     }
 
     #[test]
+    fn the_wheel_moves_to_the_focused_terminal_pane() {
+        // Windows Terminal split in two; the right pane has the focus.
+        let focused = vec![((869, 91, 1889, 1011), MAIN)];
+        assert_eq!(aim(focused.clone(), (400, 500)), Some((1379, 551)));
+        assert_eq!(aim(focused, (1000, 200)), None);
+    }
+
+    #[test]
     fn few_labels_are_single_letters() {
         assert_eq!(labels(3), vec!["a", "d", "s"]);
     }
@@ -582,10 +650,57 @@ mod tests {
     fn a_label_that_would_cover_another_on_the_same_thing_is_dropped() {
         // Excel's title bar: the maximize button and a part of it 17 px off its corner.
         let (maximize, part) = ((1770, 5, 1816, 35), (1787, 10, 1810, 30));
-        assert_eq!(unstack(vec![maximize, part], &[(22, 15), (22, 15)]), vec![maximize]);
+        assert_eq!(place_labels(&[maximize, part], &[(22, 15), (22, 15)]), vec![(maximize, (1770, 5))]);
         // Bold and Italic sit 20 px apart: the labels touch, but they're different buttons.
         let (bold, italic) = ((160, 100, 180, 120), (180, 100, 200, 120));
-        assert_eq!(unstack(vec![bold, italic], &[(22, 15), (22, 15)]), vec![bold, italic]);
+        assert_eq!(place_labels(&[bold, italic], &[(22, 15), (22, 15)]), vec![(bold, (160, 100)), (italic, (180, 100))]);
+    }
+
+    #[test]
+    fn a_card_cut_off_by_the_window_is_labelled_on_the_part_it_shows() {
+        // YouTube Shorts: the middle of the card is below the window.
+        let window = (0, 0, 1920, 1020);
+        assert_eq!(shown_part((264, 746, 575, 1299), window), Some((264, 746, 575, 1020)));
+        assert_eq!(shown_part((264, 100, 575, 300), window), Some((264, 100, 575, 300)));
+        assert_eq!(shown_part((264, 1010, 575, 1299), window), None);
+        assert_eq!(shown_part((264, 1100, 575, 1299), window), None);
+    }
+
+    #[test]
+    fn a_long_list_gives_only_the_rows_on_screen() {
+        // Everything: 696,569 files.
+        let list = (509, 202, 1613, 270);
+        let rows = vec![(509, 226, 1613, 245), (509, 245, 1613, 264), (509, 264, 1613, 270)];
+        assert_eq!(list_rows(list, 226, 19, 696_569), rows);
+        assert_eq!(list_rows(list, 226, 19, 1), rows[..1]);
+        assert_eq!(list_rows(list, 226, 0, 5), vec![]);
+    }
+
+    #[test]
+    fn a_split_button_without_parts_gets_a_label_on_each_half() {
+        // Windows Terminal: "+" opens a tab, the arrow beside it a menu.
+        let new_tab = (541, 13, 604, 37);
+        assert_eq!(targets(vec![(new_tab, Kind::SplitButton)]), vec![(541, 13, 572, 37), (572, 13, 604, 37)]);
+        // Office reports the arrow itself.
+        let (paste, arrow) = ((10, 10, 110, 40), (80, 10, 110, 40));
+        assert_eq!(targets(vec![(paste, Kind::SplitButton), button(arrow)]), vec![paste, arrow]);
+    }
+
+    #[test]
+    fn a_cell_sticking_out_of_its_file_row_gets_no_label() {
+        // Explorer's details view: the size column ends 4 px past the row.
+        let (row, size) = ((603, 317, 1201, 339), (1125, 317, 1205, 339));
+        assert_eq!(targets(vec![item(row), control(size)]), vec![(603, 317, 691, 339)]);
+    }
+
+    #[test]
+    fn a_label_moves_beside_the_one_it_would_cover_on_a_neighbour() {
+        // Windows Terminal: the window's icon overlaps the first tab.
+        let (icon, tab) = ((47, 8, 69, 30), (55, 9, 295, 41));
+        assert_eq!(place_labels(&[icon, tab], &[(14, 15), (14, 15)]), vec![(icon, (47, 8)), (tab, (61, 9))]);
+        // Hacker News: a vote arrow too small for its label, its box a pixel into the title's.
+        let (title, arrow) = ((186, 131, 640, 148), (174, 133, 187, 143));
+        assert_eq!(place_labels(&[title, arrow], &[(22, 15), (22, 15)]), vec![(title, (186, 131)), (arrow, (164, 133))]);
     }
 
     #[test]
