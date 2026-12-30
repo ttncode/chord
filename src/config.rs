@@ -805,6 +805,21 @@ mod tests {
     }
 
     #[test]
+    fn tab_and_find_chords_mean_the_same_in_every_app() {
+        let files = with_defaults(&[]);
+        let name = |exe: &str, title: &str, chord: &str| resolve(&files, exe, title, chord).map(|found| found.chord.name.clone());
+        for exe in ["chrome.exe", "firefox.exe", "antigravity ide.exe", "windowsterminal.exe"] {
+            assert!(name(exe, "", "/tr").is_some_and(|n| n.starts_with("Reopen closed tab")), "{exe}");
+        }
+        // Ctrl+Shift+T toggles a table's total row there.
+        assert_eq!(name("excel.exe", "", "/tr"), None);
+        assert_eq!(name("windowsterminal.exe", "", "tn"), None);
+        for (exe, title) in [("antigravity ide.exe", ""), ("windowsterminal.exe", "nvim")] {
+            assert!(name(exe, title, "fg").is_some_and(|n| n.starts_with("Show Source Control")), "{exe}");
+        }
+    }
+
+    #[test]
     fn mouse_side_buttons_and_horizontal_scroll_parse() {
         let f = global(
             r#""/1" = { name = "1", mouse = "back" }

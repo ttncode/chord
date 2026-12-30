@@ -32,3 +32,4 @@ fd = { name = "Go to editor", shortcut = "ctrl+1" }
 "/tj" = { name = "Next tab", shortcut = "ctrl+pagedown", repeat = true }
 "/tk" = { name = "Previous tab", shortcut = "ctrl+pageup", repeat = true }
 "/tn" = { name = "New file", shortcut = "ctrl+n" }
+"/tr" = { name = "Reopen closed tab", shortcut = "ctrl+shift+t" }

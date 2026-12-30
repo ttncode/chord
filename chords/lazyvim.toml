@@ -7,6 +7,6 @@ title = "nvim"
 [chords]
 fe = { name = "Open file explorer", shortcut = "space e" }
 ff = { name = "Find files", shortcut = "space space" }
-fg = { name = "Search in files (grep)", shortcut = "space /" }
+fg = { name = "Show Source Control (lazygit)", shortcut = "space g g" }
 fs = { name = "Search in files", shortcut = "space /" }
 bd = { name = "Close file (delete buffer)", shortcut = "space b d" }
