@@ -51,7 +51,7 @@ sequenceDiagram
 | No chord matches | console: `no chord '<chord>' for <exe> "<title>"` | `src/win.rs:604` |
 | A chord file has an error | bad chord or file skipped, error printed, others keep working | `src/config.rs:257` |
 | Space or Caps release lost (focus change, UAC) | machine assumes it after 1.5 s or 15 s idle | `src/machine.rs:136` |
-| Windows drops the hook (timeout, sleep) | reinstalled every 5 min and on unlock/resume | `src/win.rs:735`, `src/panel.rs:291` |
+| Windows drops the hook (timeout, sleep) | reinstalled every 5 min and on unlock/resume | `src/win.rs:735`, `src/panel.rs:328` |
 | A panic in the hook | key passes through unchanged | `src/win.rs:767` |
 | Main thread busy, channel full (64) | effect dropped, hook stays alive | `src/win.rs:779` |
 | Another program feeds chord's keys back (30 effects in 2 s) | hook passes every key, message names the app in front, chord exits | `src/win.rs:418`, `src/win.rs:807`, `src/machine.rs:411` |

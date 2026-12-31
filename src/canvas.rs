@@ -1,12 +1,14 @@
 //! A 32-bit premultiplied-alpha bitmap for layered windows: antialiased rounded shapes and soft shadows,
 //! which plain GDI can't draw, plus GDI text with the alpha channel GDI destroys put back.
 
+use std::ops::Range;
+
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateBitmap,
-    CreateCompatibleDC, CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DT_CALCRECT, DT_NOPREFIX,
-    DT_SINGLELINE, DeleteDC, DeleteObject, DRAW_TEXT_FORMAT, DrawTextW, GetTextFaceW, HBITMAP, HDC, HFONT,
-    HGDIOBJ, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DT_NOPREFIX,
+    DT_SINGLELINE, DeleteDC, DeleteObject, DRAW_TEXT_FORMAT, DrawTextW, GdiFlush, GetTextExtentPoint32W, GetTextFaceW, HBITMAP, HDC, HFONT,
+    HGDIOBJ, SelectObject, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO, ULW_ALPHA, UpdateLayeredWindow};
 use windows::core::HSTRING;
@@ -58,50 +60,124 @@ impl Canvas {
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.width * self.height) as usize) }
     }
 
-    /// Paints `color` at `alpha` (0–1) over each pixel the closure covers.
-    fn blend(&mut self, area: RECT, color: Rgb, cover: impl Fn(i32, i32) -> f32) {
-        let (w, h) = (self.width, self.height);
-        let pixels = self.pixels();
-        for y in area.top.max(0)..area.bottom.min(h) {
-            for x in area.left.max(0)..area.right.min(w) {
-                let a = cover(x, y);
-                if a <= 0.0 {
-                    continue;
+    fn row(&mut self, y: i32, columns: Range<i32>) -> &mut [u32] {
+        if y < 0 || y >= self.height {
+            return &mut [];
+        }
+        let (left, right) = (columns.start.clamp(0, self.width), columns.end.clamp(0, self.width));
+        let start = (y * self.width) as usize;
+        &mut self.pixels()[start + left as usize..start + right.max(left) as usize]
+    }
+
+    /// Paints `color` over each pixel of `area` as much as `cover` (0–1) says, leaving out the `skip` columns of each row.
+    fn blend(&mut self, area: RECT, skip: impl Fn(i32) -> Range<i32>, color: impl Fn(i32, i32) -> Rgb, cover: impl Fn(i32, i32) -> f32) {
+        for y in area.top.max(0)..area.bottom.min(self.height) {
+            let skip = skip(y);
+            let sides = if skip.is_empty() { [area.left..area.right, 0..0] } else { [area.left..skip.start, skip.end..area.right] };
+            for side in sides {
+                let left = side.start.max(0);
+                for (x, p) in (left..).zip(self.row(y, left..side.end)) {
+                    let a = cover(x, y);
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let color = color(x, y);
+                    let mix = |src: u8, shift: u32| -> u32 {
+                        let dst = ((*p >> shift) & 0xFF) as f32;
+                        ((src as f32 * a + dst * (1.0 - a) + 0.5) as u32) << shift
+                    };
+                    *p = mix(255, 24) | mix(color.0, 16) | mix(color.1, 8) | mix(color.2, 0);
                 }
-                let p = &mut pixels[(y * w + x) as usize];
-                let mix = |src: u8, shift: u32| -> u32 {
-                    let dst = ((*p >> shift) & 0xFF) as f32;
-                    ((src as f32 * a + dst * (1.0 - a)).round() as u32) << shift
-                };
-                *p = mix(255, 24) | mix(color.0, 16) | mix(color.1, 8) | mix(color.2, 0);
             }
         }
     }
 
     pub fn round_rect(&mut self, r: RECT, radius: i32, color: Rgb) {
-        self.blend(r, color, |x, y| {
+        let solid = |y| style::solid_columns(y, r.left, r.top, r.right, r.bottom, radius);
+        let argb = 0xFF00_0000 | (color.0 as u32) << 16 | (color.1 as u32) << 8 | color.2 as u32;
+        for y in r.top..r.bottom {
+            self.row(y, solid(y)).fill(argb);
+        }
+        self.blend(r, solid, |_, _| color, |x, y| {
             style::coverage(style::distance(x, y, r.left, r.top, r.right, r.bottom, radius))
         });
     }
 
-    /// A soft black shadow under the rounded rectangle `r`, dropped by `drop` pixels.
+    /// A soft black shadow around the rounded rectangle `r`, dropped by `drop` pixels. Paint `r` itself
+    /// afterwards: the shadow is left out where `r` hides it.
     pub fn shadow(&mut self, r: RECT, radius: i32, blur: i32, drop: i32, strength: f32) {
         let area = RECT { left: r.left - blur, top: r.top - blur + drop, right: r.right + blur, bottom: r.bottom + blur + drop };
-        self.blend(area, Rgb(0, 0, 0), |x, y| {
+        let hidden = |y| style::solid_columns(y, r.left, r.top, r.right, r.bottom, radius);
+        self.blend(area, hidden, |_, _| Rgb(0, 0, 0), |x, y| {
             let d = style::distance(x, y, r.left, r.top + drop, r.right, r.bottom + drop, radius);
             style::shadow(d, blur as f32, strength)
         });
     }
 
+    /// Shows the opaque `card`, its top-left corner at `at`, through the rounded rectangle `hole`; nothing
+    /// is painted outside `bounds`.
+    pub fn paste(&mut self, card: &Canvas, at: POINT, hole: RECT, radius: i32, bounds: RECT) {
+        let area = RECT {
+            left: hole.left.max(bounds.left).max(at.x).max(0),
+            top: hole.top.max(bounds.top).max(at.y).max(0),
+            right: hole.right.min(bounds.right).min(at.x + card.width).min(self.width),
+            bottom: hole.bottom.min(bounds.bottom).min(at.y + card.height).min(self.height),
+        };
+        let solid = |y| {
+            let columns = style::solid_columns(y, hole.left, hole.top, hole.right, hole.bottom, radius);
+            columns.start.max(area.left)..columns.end.min(area.right)
+        };
+        let card_pixels = unsafe { std::slice::from_raw_parts(card.bits, (card.width * card.height) as usize) };
+        let index = |x: i32, y: i32| ((y - at.y) * card.width + x - at.x) as usize;
+
+        for y in area.top..area.bottom {
+            let columns = solid(y);
+            if !columns.is_empty() {
+                let from = index(columns.start, y);
+                let count = columns.len();
+                self.row(y, columns).copy_from_slice(&card_pixels[from..from + count]);
+            }
+        }
+        let color = |x, y| {
+            let p = card_pixels[index(x, y)];
+            Rgb((p >> 16) as u8, (p >> 8) as u8, p as u8)
+        };
+        self.blend(area, solid, color, |x, y| {
+            style::coverage(style::distance(x, y, hole.left, hole.top, hole.right, hole.bottom, radius))
+        });
+    }
+
     /// Text over an already opaque area of the canvas.
     pub fn text(&mut self, r: RECT, text: &str, font: HFONT, color: Rgb, flags: DRAW_TEXT_FORMAT) {
-        // GDI zeroes the alpha of every pixel it writes; save it and put it back.
-        let saved: Vec<u32> = self.region(r).map(|i| self.pixels()[i] & 0xFF00_0000).collect();
         self.draw_text(r, text, font, color, flags);
-        let indexes: Vec<usize> = self.region(r).collect();
-        let pixels = self.pixels();
-        for (i, alpha) in indexes.into_iter().zip(saved) {
-            pixels[i] = (pixels[i] & 0x00FF_FFFF) | alpha;
+        self.make_opaque(r);
+    }
+
+    /// Text that fits `r` exactly, over an already opaque area: a third of the time `text` takes, for hundreds of labels.
+    pub fn letters(&mut self, r: RECT, text: &str, font: HFONT, color: Rgb) {
+        if text.is_empty() {
+            return;
+        }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let previous = SelectObject(self.dc, font);
+            SetBkMode(self.dc, TRANSPARENT);
+            SetTextColor(self.dc, COLORREF(color.0 as u32 | (color.1 as u32) << 8 | (color.2 as u32) << 16));
+            let mut size = SIZE::default();
+            let _ = GetTextExtentPoint32W(self.dc, &wide, &mut size);
+            let _ = TextOutW(self.dc, r.left, r.top + (r.bottom - r.top - size.cy) / 2, &wide);
+            SelectObject(self.dc, previous);
+            let _ = GdiFlush();
+        }
+        self.make_opaque(r);
+    }
+
+    /// Puts back the alpha GDI zeroes in every pixel it writes.
+    fn make_opaque(&mut self, r: RECT) {
+        for y in r.top..r.bottom {
+            for p in self.row(y, r.left..r.right) {
+                *p |= 0xFF00_0000;
+            }
         }
     }
 
@@ -109,12 +185,12 @@ impl Canvas {
     /// `font` must be made with `antialias_only`, since ClearType's coloured edges would tint it.
     pub fn glyph(&mut self, r: RECT, text: &str, font: HFONT, color: Rgb, flags: DRAW_TEXT_FORMAT) {
         self.draw_text(r, text, font, Rgb(255, 255, 255), flags);
-        let indexes: Vec<usize> = self.region(r).collect();
-        let pixels = self.pixels();
-        for i in indexes {
-            let a = (pixels[i] >> 8 & 0xFF) as u32;
-            let pre = |c: u8| c as u32 * a / 255;
-            pixels[i] = a << 24 | pre(color.0) << 16 | pre(color.1) << 8 | pre(color.2);
+        for y in r.top..r.bottom {
+            for p in self.row(y, r.left..r.right) {
+                let a = *p >> 8 & 0xFF;
+                let pre = |c: u8| c as u32 * a / 255;
+                *p = a << 24 | pre(color.0) << 16 | pre(color.1) << 8 | pre(color.2);
+            }
         }
     }
 
@@ -131,6 +207,8 @@ impl Canvas {
             let mut rect = r;
             DrawTextW(self.dc, &mut wide, &mut rect, flags | DT_SINGLELINE | DT_NOPREFIX);
             SelectObject(self.dc, previous);
+            // GDI may batch calls; the pixels are read next.
+            let _ = GdiFlush();
         }
     }
 
@@ -139,27 +217,22 @@ impl Canvas {
         if text.is_empty() {
             return 0;
         }
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE::default();
         unsafe {
             let previous = SelectObject(self.dc, font);
-            let mut wide: Vec<u16> = text.encode_utf16().collect();
-            let mut rect = RECT::default();
-            DrawTextW(self.dc, &mut wide, &mut rect, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+            let _ = GetTextExtentPoint32W(self.dc, &wide, &mut size);
             SelectObject(self.dc, previous);
-            rect.right - rect.left
         }
+        size.cx
     }
 
-    fn region(&self, r: RECT) -> impl Iterator<Item = usize> + use<> {
-        let (w, h) = (self.width, self.height);
-        (r.top.max(0)..r.bottom.min(h)).flat_map(move |y| (r.left.max(0)..r.right.min(w)).map(move |x| (y * w + x) as usize))
-    }
-
-    /// Puts the canvas on screen as `hwnd`'s whole content, top-left at `at`, faded to `alpha`.
-    pub fn present(&self, hwnd: HWND, at: POINT, alpha: u8) {
+    /// Puts the canvas on screen as `hwnd`'s whole content, top-left at `at`, faded to `opacity` (0–1).
+    pub fn present(&self, hwnd: HWND, at: POINT, opacity: f32) {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: alpha,
+            SourceConstantAlpha: (opacity * 255.0).round() as u8,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         let size = SIZE { cx: self.width, cy: self.height };

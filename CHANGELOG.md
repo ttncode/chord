@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The panel moves on springs, inspired by [Smooth](https://github.com/fursonek/smooth): the pill rises into place, its width follows what you type, it grows into the search panel, and the highlight glides from row to row. Starting a chord while the panel is still leaving turns it around instead of flashing. Windows' "Animation effects" setting still turns all of it off.
+- Animations draw one frame per screen refresh, so they are smoother on fast screens.
+- The search panel answers a key about 5 times faster with a full list (54 ms to 9 ms), and 200 labels redraw about 3 times faster (30 ms to 10 ms).
+- `chord.exe` is much smaller (6.1 MB to 1.9 MB in a local build).
+- Shadows are softer, without a hard band under the panel.
+
 ## [0.14.0] - 2026-12-30
 
 ### Added

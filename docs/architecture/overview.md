@@ -61,7 +61,7 @@ flowchart LR
 | --- | --- | --- |
 | Hook | `src/win.rs:735` | message loop for the keyboard hook; reinstalls it every 5 minutes |
 | Main | `src/win.rs:349` | effect loop: panel updates, chord lookup, actions, label scans |
-| GUI | `src/panel.rs:104` | panel and hint overlay windows, tray icon, unlock/resume events |
+| GUI | `src/panel.rs:125` | panel and hint overlay windows, tray icon, unlock/resume events |
 
 ## Solution strategy
 
@@ -72,7 +72,7 @@ flowchart LR
 | Key logic | pure state machine with timestamps, unit-tested off Windows | `src/machine.rs:136` |
 | Configuration | defaults built into the program (`chords/`), the user's TOML files on top, re-read on every chord, no restart | `src/win.rs:604` |
 | Clicking without a mouse | UI Automation scan + Vimium-style prefix-free labels | `src/uia.rs:56`, `src/hints.rs:162` |
-| Drawing | layered windows with per-pixel alpha (antialiased corners, shadows, fades) | `src/canvas.rs:158` |
+| Drawing | layered windows with per-pixel alpha (antialiased corners, shadows). The panel's text is drawn once; its outline moves on springs, one frame per screen refresh (`DwmFlush`), none at rest | `src/canvas.rs:231`, `src/panel.rs:476` |
 | Single instance | named mutex `Local\chord-ttncode-single-instance` | `src/win.rs:70` |
 
 ## Deployment

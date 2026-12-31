@@ -141,7 +141,7 @@ If a button gets no label, run chord with `--debug-hints`, press `;` there, and 
 
 While you hold Caps Lock + Space, a small pill at the bottom of the screen shows the keys typed and what they run. Type `//` to list and search them all by description.
 
-The panel and labels follow macOS: rounded corners, a soft shadow, Apple's system colours, keycaps for the keys, short fade animations. They follow Windows' light or dark mode, and the animations turn off when Windows' "Animation effects" setting is off.
+The panel and labels follow macOS: rounded corners, a soft shadow, Apple's system colours, keycaps for the keys, short spring animations (the pill grows into the search panel, the highlight glides from row to row). They follow Windows' light or dark mode, and the animations turn off when Windows' "Animation effects" setting is off.
 
 ## Known limits
 
@@ -183,8 +183,8 @@ Install:
 - [ ] `cargo run --release` in a terminal still prints each chord there.
 
 Panel and tray:
-- [ ] Holding Caps Lock + Space and typing `//` fades the search panel in near the top centre, without taking focus from the app; it stays after the keys are let go, typing a description narrows it, `Enter` runs the highlighted chord and `Esc` closes it.
-- [ ] Holding Caps Lock + Space shows a pill at the bottom centre with the app, then the typed keys and the chord's name; it stays while `j` scrolls and hides while labels show.
+- [ ] Holding Caps Lock + Space and typing `//` grows the pill into the search panel near the top centre, without taking focus from the app; it stays after the keys are let go, typing a description narrows it, `Enter` runs the highlighted chord and `Esc` closes it.
+- [ ] Holding Caps Lock + Space shows a pill at the bottom centre with the app, then the typed keys and the chord's name; it stays while `j` scrolls and hides while labels show; its width follows the text without the text shaking. Letting go and starting again at once turns it around mid-way, without a flash.
 - [ ] `cpa` + a label copies the full path (File Explorer, Antigravity's file list) or the address of a link (browser); `cpr` the path in the project or site; `cpf` the name.
 - [ ] Switching Windows between light and dark mode changes the panel, the tray icon (⌘) and the tray menu to match.
 - [ ] Tray icon → "Open chords folder" opens the folder; "Start with Windows" toggles a check mark and survives a reboot; "Quit" exits.
